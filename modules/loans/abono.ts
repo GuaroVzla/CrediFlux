@@ -198,3 +198,146 @@ export function computeAbono(input: AbonoInput): AbonoCalculation {
 
   return buildPaymentResult({ requested, applied, currentBalance, installments: normalized, distribution, settledAll });
 }
+
+export interface CashPaymentInput {
+  installments: AbonoInstallment[];
+  amount: unknown;
+  remainingPrincipal: number;
+  interestRate: number;
+  paidDate?: string;
+  reference?: string;
+}
+
+export interface CashPaymentCalculation extends AbonoCalculation {
+  newRemainingPrincipal: number;
+  recalculatedInterestTotal: number;
+}
+
+/**
+ * Abono solo intereses para préstamos en efectivo:
+ * el capital adeudado permanece intacto y se registra el pago de interés.
+ */
+export function computeCashInterestOnlyPayment(input: CashPaymentInput): CashPaymentCalculation {
+  const normalized = normalizeInstallments(input.installments);
+  const pending = normalized.filter((inst) => !inst.paid);
+  if (pending.length === 0) {
+    throw new Error('El financiamiento no tiene cuotas pendientes');
+  }
+  const value = roundMoney(finiteNumber(input.amount, 0));
+  if (value <= 0) {
+    throw new Error('El monto de interés debe ser mayor que cero');
+  }
+  const currentBalance = roundMoney(pending.reduce((sum, inst) => sum + inst.amount, 0));
+  const target = pending[0];
+  const distribution: AbonoDistributionItem[] = [
+    {
+      number: target.number,
+      before: target.amount,
+      after: target.amount,
+      applied: value,
+      settled: false,
+      partial: false,
+    },
+  ];
+  return {
+    requestedAmount: value,
+    appliedAmount: value,
+    currentBalance,
+    newBalance: currentBalance,
+    remainingInstallments: pending.length,
+    settledInstallments: 0,
+    partialInstallment: null,
+    installmentAmount: target.amount,
+    settled: false,
+    installments: normalized,
+    distribution,
+    newRemainingPrincipal: roundMoney(Math.max(0, finiteNumber(input.remainingPrincipal, 0))),
+    recalculatedInterestTotal: roundMoney(Math.max(0, finiteNumber(input.remainingPrincipal, 0) * (finiteNumber(input.interestRate, 0) / 100))),
+  };
+}
+
+/**
+ * Abono a capital para préstamos en efectivo:
+ * descuenta el pago directamente del saldo de capital pendiente y recalcula
+ * automáticamente el interés de las cuotas restantes sobre el nuevo saldo.
+ */
+export function computeCashCapitalPayment(input: CashPaymentInput): CashPaymentCalculation {
+  const normalized = normalizeInstallments(input.installments);
+  const pending = normalized.filter((inst) => !inst.paid);
+  if (pending.length === 0) {
+    throw new Error('El financiamiento no tiene cuotas pendientes');
+  }
+
+  const currentPrincipal = roundMoney(Math.max(0, finiteNumber(input.remainingPrincipal, 0)));
+  const currentBalance = roundMoney(pending.reduce((sum, inst) => sum + inst.amount, 0));
+  const value = roundMoney(finiteNumber(input.amount, 0));
+  if (value <= 0) {
+    throw new Error('El abono a capital debe ser mayor que cero');
+  }
+  if (value > currentPrincipal + 0.01) {
+    throw new Error(
+      `El abono a capital ($${value.toFixed(2)}) supera el capital pendiente ($${currentPrincipal.toFixed(2)})`,
+    );
+  }
+
+  const applied = roundMoney(Math.min(value, currentPrincipal));
+  const newRemainingPrincipal = roundMoney(Math.max(0, currentPrincipal - applied));
+  const rate = Math.max(0, finiteNumber(input.interestRate, 0));
+  const recalculatedInterestTotal = roundMoney(newRemainingPrincipal * (rate / 100));
+  const newTotalPending = roundMoney(newRemainingPrincipal + recalculatedInterestTotal);
+
+  const distribution: AbonoDistributionItem[] = [];
+  if (newRemainingPrincipal <= 0) {
+    for (const inst of pending) {
+      distribution.push({
+        number: inst.number,
+        before: inst.amount,
+        after: 0,
+        applied: inst.amount,
+        settled: true,
+        partial: false,
+      });
+      inst.amount = 0;
+      inst.paid = true;
+      inst.paidDate = input.paidDate || inst.paidDate || null;
+      inst.receiptRef = input.reference || inst.receiptRef || null;
+    }
+  } else {
+    const perInstallment = roundMoney(newTotalPending / pending.length);
+    let distributed = 0;
+    pending.forEach((inst, idx) => {
+      const before = inst.amount;
+      const nextAmount =
+        idx === pending.length - 1
+          ? roundMoney(Math.max(0, newTotalPending - distributed))
+          : perInstallment;
+      distributed = roundMoney(distributed + nextAmount);
+      inst.amount = nextAmount;
+      distribution.push({
+        number: inst.number,
+        before,
+        after: nextAmount,
+        applied: idx === 0 ? applied : 0,
+        settled: false,
+        partial: false,
+      });
+    });
+  }
+
+  const remainingPending = normalized.filter((inst) => !inst.paid);
+  return {
+    requestedAmount: value,
+    appliedAmount: applied,
+    currentBalance,
+    newBalance: newTotalPending,
+    remainingInstallments: remainingPending.length,
+    settledInstallments: newRemainingPrincipal <= 0 ? pending.length : 0,
+    partialInstallment: null,
+    installmentAmount: remainingPending[0]?.amount ?? 0,
+    settled: newRemainingPrincipal <= 0,
+    installments: normalized,
+    distribution,
+    newRemainingPrincipal,
+    recalculatedInterestTotal,
+  };
+}

@@ -2,6 +2,7 @@
 
 import type { FormEvent } from 'react';
 import { Calendar, Coins, Plus, RefreshCw, X } from 'lucide-react';
+import { getProductInstallmentPlans } from '@/modules/products/pricing.js';
 import type { LoanEditDraft, LoanEditItem, LoanEditTheme } from './LoanEditModal';
 
 export interface LoanCreateDraft extends LoanEditDraft {
@@ -19,6 +20,11 @@ export interface LoanCreateProduct {
   id: string;
   name: string;
   stock?: number | string;
+  salePrice?: number | string;
+  costPrice?: number | string;
+  isCash?: boolean;
+  category?: string;
+  installmentRates?: Record<string, number>;
 }
 
 export interface LoanCreateModalProps {
@@ -72,11 +78,45 @@ export default function LoanCreateModal({
 }: LoanCreateModalProps) {
   const controlCls = `w-full min-w-0 rounded-lg border px-2.5 py-1.5 text-xs leading-5 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${theme.field}`;
   const numberCls = `${controlCls} font-bold tabular-nums`;
-  const isProduct = (draft.type || 'producto') === 'producto';
-  const rateLocked = isProduct && pricedItems.length > 0 && !draft.interestRateUnlocked && interestMode === 'percent';
+  const inStockProducts = availableProducts.filter((p) => (Number(p.stock) || 0) > 0);
+  const selectedItem = pricedItems[0] || null;
+  const selectedProduct = inStockProducts.find((p) => String(p.id) === String(selectedItem?.productId || '')) || null;
+  const selectedStock = Number(selectedProduct?.stock) || 0;
+  const rateLocked = Boolean(selectedProduct) && !draft.interestRateUnlocked && interestMode === 'percent';
 
-  const updateItem = (index: number, patch: Partial<{ productId: string; quantity: number | string }>) => {
-    onItemsChange(pricedItems.map((item, i) => (i === index ? { ...item, ...patch } : item)));
+  const getUnitCost = (product: LoanCreateProduct | null) => {
+    const raw = Number(product?.costPrice);
+    return Number.isFinite(raw) && raw > 0 ? raw : 0;
+  };
+
+  const handleSelectProduct = (product: LoanCreateProduct) => {
+    const stock = Number(product.stock) || 0;
+    const qty = stock === 1 ? 1 : Math.min(Math.max(1, Number(selectedItem?.quantity) || 1), stock || 1);
+    const cuotas = Math.min(6, Math.max(2, Number(draft.installmentCount) || 4));
+    const rawRate = product.installmentRates?.[String(cuotas)];
+    const rateForCuotas = Number.isFinite(Number(rawRate)) ? Number(rawRate) : 0;
+    const isCashProduct = Boolean(product.isCash) || String(product.category || '').toLowerCase() === 'efectivo' || /\befectivo\b/i.test(product.name);
+    const nextPrincipal = Number((getUnitCost(product) * qty).toFixed(2));
+    onPatch({
+      type: isCashProduct ? 'dinero' : 'producto',
+      productId: product.id,
+      principal: nextPrincipal,
+      installmentCount: cuotas,
+      interestMode: 'percent',
+      interestRate: rateForCuotas,
+      interestRateUnlocked: false,
+    });
+    onItemsChange([{ productId: product.id, quantity: qty }]);
+  };
+
+  const handleCuotasChange = (cuotas: number) => {
+    const rawRate = selectedProduct?.installmentRates?.[String(cuotas)];
+    const rateForCuotas = Number.isFinite(Number(rawRate)) ? Number(rawRate) : 0;
+    onPatch({
+      installmentCount: cuotas,
+      interestRate: rateForCuotas,
+      interestMode: 'percent',
+    });
   };
 
   return (
@@ -114,116 +154,150 @@ export default function LoanCreateModal({
               <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 Datos principales
               </h4>
-              <span className="text-[10px] text-slate-400">Cliente y modalidad</span>
+              <span className="text-[10px] text-slate-400">Cliente e ítem de catálogo</span>
             </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <div className="min-w-0">
-                <label className={labelCls} htmlFor="create-client">
-                  Cliente *
-                </label>
-                <select
-                  id="create-client"
-                  value={draft.clientId || ''}
-                  onChange={(event) => onPatch({ clientId: event.target.value })}
-                  required
-                  className={`${controlCls} mt-0.5`}
-                >
-                  <option value="">-- Elige un cliente --</option>
-                  {clients.map((client) => (
-                    <option key={client.id} value={client.id}>
-                      {client.name} ({client.dni})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="min-w-0">
-                <label className={labelCls} htmlFor="create-type">
-                  Modalidad
-                </label>
-                <select
-                  id="create-type"
-                  value={draft.type || 'producto'}
-                  onChange={(event) =>
-                    onPatch({
-                      type: event.target.value,
-                      productId: '',
-                      items: [],
-                      interestRateUnlocked: false,
-                    })
-                  }
-                  className={`${controlCls} mt-0.5`}
-                >
-                  <option value="producto">Equipo / producto</option>
-                  <option value="dinero">Dinero / efectivo</option>
-                </select>
-              </div>
+            <div className="min-w-0">
+              <label className={labelCls} htmlFor="create-client">
+                Cliente *
+              </label>
+              <select
+                id="create-client"
+                value={draft.clientId || ''}
+                onChange={(event) => onPatch({ clientId: event.target.value })}
+                required
+                className={`${controlCls} mt-0.5`}
+              >
+                <option value="">-- Elige un cliente --</option>
+                {clients.map((client) => (
+                  <option key={client.id} value={client.id}>
+                    {client.name} ({client.dni})
+                  </option>
+                ))}
+              </select>
             </div>
 
-            {isProduct && (
-              <div className={`mt-2 rounded-lg border px-2.5 py-2 ${theme.border} bg-slate-900/30`}>
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
-                    Productos financiados ({pricedItems.length})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onItemsChange([...pricedItems, { productId: '', quantity: 1 }])}
-                    className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 px-2 py-1 text-[10px] font-bold text-emerald-400 hover:bg-emerald-500/10"
-                  >
-                    <Plus className="h-3 w-3" /> Agregar
-                  </button>
-                </div>
-                {pricedItems.length === 0 ? (
-                  <p className="text-[11px] text-slate-400">
-                    Agrega al menos un producto del catálogo para calcular el monto base.
-                  </p>
-                ) : (
-                  <div className="space-y-1.5">
-                    {pricedItems.map((item, index) => (
-                      <div key={`${item.productId || 'nuevo'}-${index}`} className="flex flex-wrap items-center gap-1.5">
-                        <select
-                          value={item.productId || ''}
-                          onChange={(event) => updateItem(index, { productId: event.target.value })}
-                          className={`${controlCls} min-w-[140px] flex-1`}
-                          aria-label={`Producto ${index + 1}`}
-                        >
-                          <option value="">-- Producto --</option>
-                          {availableProducts.map((product) => (
-                            <option key={product.id} value={product.id}>
-                              {product.name} — stock {Number(product.stock) || 0}
-                            </option>
-                          ))}
-                        </select>
-                        <input
-                          type="number"
-                          min="1"
-                          max="999"
-                          value={item.quantity}
-                          onChange={(event) =>
-                            updateItem(index, { quantity: Math.max(1, parseInt(event.target.value, 10) || 1) })
-                          }
-                          className={`${numberCls} w-16`}
-                          title="Cantidad"
-                          aria-label={`Cantidad del producto ${index + 1}`}
-                        />
-                        <span className="w-20 shrink-0 text-right text-[11px] font-semibold text-slate-300 tabular-nums">
-                          ${(item.subtotal || 0).toFixed(2)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => onItemsChange(pricedItems.filter((_, i) => i !== index))}
-                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-rose-400 hover:bg-rose-500/10"
-                          title="Quitar producto"
-                          aria-label="Quitar producto"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
+            <div className={`mt-2.5 rounded-lg border px-2.5 py-2 ${theme.border} bg-slate-900/30`}>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                  Catálogo disponible ({inStockProducts.length})
+                </span>
+                <span className="text-[10px] text-slate-400">
+                  Selecciona un producto o efectivo
+                </span>
               </div>
-            )}
+              {inStockProducts.length === 0 ? (
+                <p className="text-[11px] text-slate-400 py-2">
+                  No hay productos con stock disponible en inventario.
+                </p>
+              ) : (
+                <div className="max-h-40 overflow-y-auto rounded-lg border border-slate-800/80">
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="sticky top-0 bg-slate-900/95 text-[10px] uppercase text-slate-400">
+                      <tr>
+                        <th className="px-2 py-1.5 w-7"></th>
+                        <th className="px-2 py-1.5">Producto</th>
+                        <th className="px-2 py-1.5">Cuotas - Montos</th>
+                        <th className="px-2 py-1.5 text-right">Stock</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60">
+                      {inStockProducts.map((product) => {
+                        const isSelected = String(selectedProduct?.id || '') === String(product.id);
+                        const plans = getProductInstallmentPlans(product);
+                        return (
+                          <tr
+                            key={product.id}
+                            onClick={() => handleSelectProduct(product)}
+                            className={`cursor-pointer transition-colors ${isSelected
+                              ? 'bg-emerald-500/15 text-emerald-200'
+                              : 'hover:bg-slate-800/60 text-slate-300'
+                              }`}
+                          >
+                            <td className="px-2 py-1.5 align-middle">
+                              <input
+                                type="radio"
+                                name="selectedProduct"
+                                checked={isSelected}
+                                onChange={() => handleSelectProduct(product)}
+                                aria-label={`Seleccionar ${product.name}`}
+                                className="h-3.5 w-3.5 accent-emerald-500"
+                              />
+                            </td>
+                            <td className="px-2 py-1.5 font-semibold align-middle whitespace-nowrap">
+                              {product.name}
+                              {(product.isCash || String(product.category || '').toLowerCase() === 'efectivo') && (
+                                <span className="ml-1.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
+                                  Efectivo
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-2 py-1.5 align-middle">
+                              <div className="flex flex-wrap gap-1">
+                                {plans.map(({ cuotas, finalPrice }) => (
+                                  <span
+                                    key={cuotas}
+                                    className="inline-flex items-center rounded border border-slate-700/80 bg-slate-800/70 px-1.5 py-0.5 text-[10px] font-medium text-slate-200 tabular-nums whitespace-nowrap"
+                                  >
+                                    {cuotas} cuotas - ${finalPrice.toFixed(2)}
+                                  </span>
+                                ))}
+                              </div>
+                            </td>
+                            <td className="px-2 py-1.5 text-right tabular-nums align-middle">{Number(product.stock) || 0}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {selectedProduct && (
+                <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2 border-t border-slate-800/80 pt-2.5">
+                  <div className="min-w-0">
+                    <label className={labelCls} htmlFor="create-product-qty">
+                      Cantidad {selectedStock === 1 ? '(stock único)' : `(máx. ${selectedStock})`}
+                    </label>
+                    <input
+                      id="create-product-qty"
+                      type="number"
+                      min="1"
+                      max={selectedStock}
+                      value={selectedStock === 1 ? 1 : selectedItem?.quantity ?? 1}
+                      readOnly={selectedStock === 1}
+                      disabled={selectedStock === 1}
+                      onChange={(event) => {
+                        const val = Math.min(selectedStock, Math.max(1, parseInt(event.target.value, 10) || 1));
+                        const nextPrincipal = Number((getUnitCost(selectedProduct) * val).toFixed(2));
+                        onPatch({ principal: nextPrincipal });
+                        onItemsChange([{ productId: selectedProduct.id, quantity: val }]);
+                      }}
+                      className={`${numberCls} mt-0.5 ${selectedStock === 1 ? 'opacity-75 cursor-not-allowed' : ''}`}
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <label className={labelCls} htmlFor="create-installment-count">
+                      Cuotas (2 a 6)
+                    </label>
+                    <select
+                      id="create-installment-count"
+                      value={Number(draft.installmentCount) || 4}
+                      onChange={(event) => handleCuotasChange(Number(event.target.value))}
+                      className={`${controlCls} mt-0.5 font-bold`}
+                    >
+                      {[2, 3, 4, 5, 6].map((c) => {
+                        const r = selectedProduct.installmentRates?.[String(c)];
+                        return (
+                          <option key={c} value={c}>
+                            {c} cuotas {r !== undefined ? `(${r}% interés)` : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                </div>
+              )}
+            </div>
           </section>
 
           <section className={`rounded-xl border px-3 py-2.5 ${theme.border} bg-slate-800/40`}>
@@ -331,7 +405,7 @@ export default function LoanCreateModal({
                       />
                     </div>
                   </div>
-                  {isProduct && pricedItems.length > 0 && interestMode === 'percent' && (
+                  {selectedProduct && interestMode === 'percent' && (
                     <label
                       className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-slate-300"
                       title="Editar porcentaje excepcionalmente"
@@ -351,21 +425,7 @@ export default function LoanCreateModal({
                   <legend className="flex items-center gap-1.5 px-1 text-[10px] font-bold uppercase tracking-wide text-slate-400">
                     <Calendar className="h-3 w-3 text-emerald-400" /> Calendario
                   </legend>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                    <div className="min-w-0">
-                      <label className={labelCls} htmlFor="create-installment-count">
-                        Cuotas
-                      </label>
-                      <input
-                        id="create-installment-count"
-                        type="number"
-                        min="1"
-                        max="360"
-                        value={draft.installmentCount ?? 4}
-                        onChange={(event) => onPatch({ installmentCount: event.target.value })}
-                        className={`${numberCls} mt-0.5`}
-                      />
-                    </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <div className="min-w-0">
                       <label className={labelCls} htmlFor="create-frequency">
                         Frecuencia

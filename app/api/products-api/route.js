@@ -33,7 +33,7 @@ export async function POST(request) {
     }
 
     const body = await request.json();
-    const { id, name, category, costPrice, salePrice, stock, profitMarginPercent, manualSalePrice } = body;
+    const { id, name, category, costPrice, salePrice, stock, profitMarginPercent, manualSalePrice, installmentRates, isCash } = body;
 
     if (!name || !String(name).trim()) {
       return NextResponse.json({ success: false, error: 'El nombre del producto es obligatorio' }, { status: 400 });
@@ -41,6 +41,26 @@ export async function POST(request) {
 
     const hasNumber = (value) =>
       value !== undefined && value !== null && value !== '' && Number.isFinite(Number(value));
+
+    const normalizeInstallmentRates = (raw, fallback = null) => {
+      const source = raw && typeof raw === 'object' ? raw : fallback;
+      if (!source || typeof source !== 'object') {
+        return { '2': 0, '3': 0, '4': 0, '5': 0, '6': 0 };
+      }
+      const out = {};
+      for (const k of ['2', '3', '4', '5', '6']) {
+        const val = Number(source[k]);
+        out[k] = Number.isFinite(val) && val >= 0 ? Number(val.toFixed(2)) : 0;
+      }
+      return out;
+    };
+
+    const resolvedIsCash = (val, cat, prodName, prevVal = false) => {
+      if (val !== undefined) return Boolean(val);
+      if (cat !== undefined && String(cat).trim().toLowerCase() === 'efectivo') return true;
+      if (prevVal) return true;
+      return /\befectivo\b/i.test(String(prodName || ''));
+    };
 
     if (id) {
       const idx = db.products.findIndex(p => p.id === id);
@@ -70,11 +90,13 @@ export async function POST(request) {
         ...prev,
         name: String(name).trim(),
         category: category !== undefined ? (category ? String(category).trim() : '') : (prev.category || ''),
+        isCash: resolvedIsCash(isCash, category, name, Boolean(prev.isCash)),
         costPrice: cost,
         salePrice: finalSale,
         profitMarginPercent: margin,
         manualSalePrice: isManual,
         stock: Number.isFinite(Number(stock)) ? Number(stock) : (prev.stock || 0),
+        installmentRates: normalizeInstallmentRates(installmentRates, prev.installmentRates),
       };
       await saveStateForRequest(request, db);
       return NextResponse.json({ success: true, message: 'Producto actualizado', product: db.products[idx] });
@@ -97,11 +119,13 @@ export async function POST(request) {
         userId: ownerId,
         name: String(name).trim(),
         category: category ? String(category).trim() : '',
+        isCash: resolvedIsCash(isCash, category, name, false),
         costPrice: cost,
         salePrice: finalSale,
         profitMarginPercent: margin,
         manualSalePrice: isManual,
         stock: Number.isFinite(Number(stock)) ? Number(stock) : 0,
+        installmentRates: normalizeInstallmentRates(installmentRates),
         createdAt: new Date().toISOString()
       };
       db.products.unshift(newProduct);

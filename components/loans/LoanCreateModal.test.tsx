@@ -28,8 +28,8 @@ function makeProps(overrides: Record<string, unknown> = {}) {
       { id: 'cli_2', name: 'Luis', dni: 'V-2' },
     ],
     availableProducts: [
-      { id: 'p1', name: 'Laptop', stock: 5 },
-      { id: 'p2', name: 'Tablet', stock: 3 },
+      { id: 'p1', name: 'Laptop', stock: 5, costPrice: 500, installmentRates: { '2': 10, '3': 15, '4': 20, '5': 25, '6': 30 } },
+      { id: 'p2', name: 'Tablet', stock: 3, costPrice: 300, installmentRates: { '2': 10, '3': 12, '4': 15, '5': 18, '6': 20 } },
     ],
     pricedItems: [{ productId: 'p1', quantity: 1, subtotal: 500, product: { name: 'Laptop' } }],
     base: 500,
@@ -67,37 +67,41 @@ describe('LoanCreateModal', () => {
     expect(screen.getByRole('button', { name: 'Generar Contrato' })).toBeInTheDocument()
   })
 
-  it('notifica cambios de cliente y de modalidad', () => {
+  it('notifica cambios de cliente, muestra Cuotas - Montos y actualiza monto base al elegir producto', () => {
     const props = makeProps()
-    const { container } = render(<LoanCreateModal {...props} />)
+    render(<LoanCreateModal {...props} />)
+
+    expect(screen.getByText('Cuotas - Montos')).toBeInTheDocument()
+    expect(screen.queryByText('Precio')).not.toBeInTheDocument()
+    expect(screen.getByText('2 cuotas - $330.00')).toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText('Cliente *'), { target: { value: 'cli_2' } })
     expect(props.onPatch).toHaveBeenCalledWith({ clientId: 'cli_2' })
 
-    const typeSelect = container.querySelector('#create-type') as HTMLSelectElement
-    fireEvent.change(typeSelect, { target: { value: 'dinero' } })
-    expect(props.onPatch).toHaveBeenCalledWith({
-      type: 'dinero',
-      productId: '',
-      items: [],
-      interestRateUnlocked: false,
-    })
+    fireEvent.click(screen.getAllByRole('radio')[1])
+    expect(props.onPatch).toHaveBeenCalledWith(expect.objectContaining({
+      productId: 'p2',
+      principal: 300,
+    }))
+    expect(props.onItemsChange).toHaveBeenCalledWith([{ productId: 'p2', quantity: 1 }])
   })
 
-  it('agrega y edita productos del catálogo', () => {
+  it('muestra cantidad y cuotas (2 a 6) y actualiza monto base al cambiar cantidad', () => {
     const props = makeProps()
     render(<LoanCreateModal {...props} />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Agregar' }))
-    expect(props.onItemsChange).toHaveBeenCalledWith([
-      expect.objectContaining({ productId: 'p1', quantity: 1 }),
-      { productId: '', quantity: 1 },
-    ])
+    const qtyInput = screen.getByLabelText(/Cantidad/) as HTMLInputElement
+    fireEvent.change(qtyInput, { target: { value: '2' } })
+    expect(props.onPatch).toHaveBeenCalledWith({ principal: 1000 })
+    expect(props.onItemsChange).toHaveBeenCalledWith([{ productId: 'p1', quantity: 2 }])
 
-    fireEvent.change(screen.getByLabelText('Producto 1'), { target: { value: 'p2' } })
-    expect(props.onItemsChange).toHaveBeenCalledWith([
-      expect.objectContaining({ productId: 'p2', quantity: 1 }),
-    ])
+    const cuotasSelect = screen.getByLabelText('Cuotas (2 a 6)') as HTMLSelectElement
+    fireEvent.change(cuotasSelect, { target: { value: '6' } })
+    expect(props.onPatch).toHaveBeenCalledWith({
+      installmentCount: 6,
+      interestMode: 'percent',
+      interestRate: 30,
+    })
   })
 
   it('bloquea la tasa sugerida hasta desbloquearla explícitamente', () => {

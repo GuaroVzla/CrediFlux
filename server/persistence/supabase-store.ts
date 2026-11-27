@@ -100,7 +100,7 @@ function badRequest(error: { message: string } | null, context: string) {
  */
 const SCOPED_COLUMNS: Partial<Record<keyof Database['public']['Tables'], string>> = {
   clients: 'id, user_id, name, dni, phone, address, trust_level, credit_limit, notes, is_active, created_at, updated_at',
-  products: 'id, user_id, name, category, cost_price, sale_price, profit_margin_percent, manual_sale_price, stock, created_at, updated_at',
+  products: 'id, user_id, name, category, is_cash, installment_rates, cost_price, sale_price, profit_margin_percent, manual_sale_price, stock, created_at, updated_at',
   loans: 'id, user_id, client_id, client_name, type, product_id, product_name, principal, down_payment, financed_amount, interest_rate, total_amount, installment_count, installment_amount, frequency, start_date, notes, status, archived, archived_at, archive_reason, final_status, metadata, created_at, updated_at',
   loan_installments: 'id, loan_id, installment_number, due_date, amount, paid, paid_date, receipt_ref',
   payments: 'id, user_id, loan_id, client_id, installment_number, amount, payment_date, metadata, method, reference, notes, created_at, updated_at',
@@ -461,6 +461,11 @@ function mapProduct(row: AnyRecord) {
     userId: row.user_id,
     name: row.name,
     category: row.category || '',
+    isCash: Boolean(row.is_cash),
+    installmentRates:
+      row.installment_rates && typeof row.installment_rates === 'object'
+        ? row.installment_rates
+        : { '2': 0, '3': 0, '4': 0, '5': 0, '6': 0 },
     costPrice: num(row.cost_price),
     salePrice: num(row.sale_price),
     profitMarginPercent: num(row.profit_margin_percent),
@@ -885,6 +890,11 @@ function productRow(userId: string, product: AnyRecord) {
     user_id: userId,
     name: String(product.name || '').trim(),
     category: text(product.category),
+    is_cash: Boolean(product.isCash),
+    installment_rates:
+      product.installmentRates && typeof product.installmentRates === 'object'
+        ? product.installmentRates
+        : { '2': 0, '3': 0, '4': 0, '5': 0, '6': 0 },
     cost_price: num(product.costPrice),
     sale_price: num(product.salePrice),
     profit_margin_percent: num(product.profitMarginPercent),
@@ -925,9 +935,9 @@ function loanRow(userId: string, loan: AnyRecord, clientIds: Set<string>, produc
       ...(jsonObject(loan.metadata) as AnyRecord),
       items: Array.isArray(loan.items) && loan.items.length > 0
         ? loan.items.map((item: AnyRecord) => ({
-            productId: toUuid(item?.productId || item?.product_id),
-            quantity: Math.max(1, int(item?.quantity, 1)),
-          }))
+          productId: toUuid(item?.productId || item?.product_id),
+          quantity: Math.max(1, int(item?.quantity, 1)),
+        }))
         : type === 'producto' && productId ? [{ productId, quantity: 1 }] : [],
       interestMode: loan.interestMode === 'fixed' ? 'fixed' : 'percent',
       interestAmount: num(loan.interestAmount, 0),

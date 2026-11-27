@@ -18,7 +18,13 @@ import PaginationControls from '@/components/ui/PaginationControls.jsx';
 import LoanEditModal from '@/components/loans/LoanEditModal';
 import LoanCreateModal from '@/components/loans/LoanCreateModal';
 import { checkIsExpired, calculateLicenseProgress } from '@/modules/license/service.js';
-import { getProductMargin, getAutoSalePrice } from '@/modules/products/pricing.js';
+import {
+  getProductMargin,
+  getAutoSalePrice,
+  PRODUCT_INSTALLMENT_TERMS,
+  computeInstallmentSalePrice,
+  getProductInstallmentPlans,
+} from '@/modules/products/pricing.js';
 import { fmtUsd, fmtBs } from '@/shared/lib/format.js';
 import { computeVisualSignature } from '@/shared/lib/visual-signature-client.js';
 import { computeAbono, pendingBalance } from '@/modules/loans/abono';
@@ -213,10 +219,25 @@ export default function CrediFluxApp() {
   // Modals
   const [clientModal, setClientModal] = useState({ open: false, data: null });
   const [productModal, setProductModal] = useState({ open: false, data: null });
+  const [productFormCost, setProductFormCost] = useState('');
+  const [productFormRates, setProductFormRates] = useState({ '2': '0', '3': '0', '4': '0', '5': '0', '6': '0' });
+
+  useEffect(() => {
+    if (!productModal.open) return;
+    setProductFormCost(productModal.data?.costPrice != null ? String(productModal.data.costPrice) : '');
+    setProductFormRates({
+      '2': String(productModal.data?.installmentRates?.['2'] ?? 0),
+      '3': String(productModal.data?.installmentRates?.['3'] ?? 0),
+      '4': String(productModal.data?.installmentRates?.['4'] ?? 0),
+      '5': String(productModal.data?.installmentRates?.['5'] ?? 0),
+      '6': String(productModal.data?.installmentRates?.['6'] ?? 0),
+    });
+  }, [productModal.open, productModal.data]);
   const [loanModal, setLoanModal] = useState({ open: false, data: null });
   const [loanSaving, setLoanSaving] = useState(false);
   const [quickPayModal, setQuickPayModal] = useState({ open: false, loan: null });
   const [quickPayMode, setQuickPayMode] = useState('cuota');
+  const [cashPaymentType, setCashPaymentType] = useState('capital');
   const [quickPayAmount, setQuickPayAmount] = useState('');
   const [quickPayInstallment, setQuickPayInstallment] = useState('');
   const [quickPaySaving, setQuickPaySaving] = useState(false);
@@ -1654,6 +1675,7 @@ export default function CrediFluxApp() {
         },
         body: JSON.stringify({
           mode: quickPayMode,
+          cashPaymentType: quickPayModal.loan?.type === 'dinero' ? cashPaymentType : undefined,
           loanId: quickPayModal.loan.id,
           installmentNumber: quickPayMode === 'cuota' ? quickPayInstallment : undefined,
           amount,
@@ -4082,22 +4104,8 @@ export default function CrediFluxApp() {
                         </button>
                       </th>
                       <th className="py-3 px-3 text-center align-middle">
-                        <button type="button" onClick={() => toggleProductSort('salePrice')} className="inline-flex items-center justify-center gap-1.5" title="Ordenar por precio de venta">
-                          <span className="flex flex-col items-center">
-                            <span className={`text-xs font-bold leading-tight tracking-wide ${themeDark ? 'text-slate-100' : 'text-slate-800'}`}>Precio Venta Fin.</span>
-                            <span className={`mt-0.5 text-xs font-medium leading-tight tracking-wide ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>PVP</span>
-                          </span>
-                          {sortIcon('salePrice')}
-                        </button>
-                      </th>
-                      <th className="py-3 px-3 text-center align-middle">
-                        <button type="button" onClick={() => toggleProductSort('profitMarginPercent')} className="inline-flex items-center justify-center gap-1.5" title="Ordenar por margen">
-                          <span className="flex flex-col items-center">
-                            <span className={`text-xs font-bold leading-tight tracking-wide ${themeDark ? 'text-slate-100' : 'text-slate-800'}`}>Margen Ganancia</span>
-                            <span className={`mt-0.5 text-xs font-medium leading-tight tracking-wide ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>Margen</span>
-                          </span>
-                          {sortIcon('profitMarginPercent')}
-                        </button>
+                        <span className={`block text-xs font-bold leading-tight tracking-wide ${themeDark ? 'text-slate-100' : 'text-slate-800'}`}>Planes por Cuotas</span>
+                        <span className={`mt-0.5 block text-xs font-medium leading-tight tracking-wide ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>Cuotas · % / Venta Final</span>
                       </th>
                       <th className="py-3 px-3 text-center align-middle">
                         <button type="button" onClick={() => toggleProductSort('stock')} className="inline-flex items-center justify-center gap-1.5" title="Ordenar por stock">
@@ -4132,117 +4140,22 @@ export default function CrediFluxApp() {
                           </span>
                         </td>
                         <td className="py-2.5 px-3 align-middle">
-                          <div className="flex items-center justify-center gap-2">
-                            <div className="relative">
-                              <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">$</span>
-                              <input
-                                type="number"
-                                step="0.01"
-                                min="0"
-                                value={prod.manualSalePrice ? (Number(prod.salePrice) || '') : getAutoSalePrice(prod)}
-                                readOnly={!prod.manualSalePrice}
-                                onFocus={(e) => e.target.select()}
-                                onChange={(e) => {
-                                  const newSalePrice = Number(e.target.value);
-                                  if (e.target.value !== '' && !isNaN(newSalePrice) && newSalePrice > 0) {
-                                    const cost = Number(prod.costPrice) || 0;
-                                    const newMargin = cost > 0 ? Number((((newSalePrice - cost) / cost) * 100).toFixed(1)) : 0;
-                                    setProducts(prev => prev.map(p => p.id === prod.id
-                                      ? { ...p, salePrice: newSalePrice, profitMarginPercent: newMargin, manualSalePrice: true }
-                                      : p));
-                                  }
-                                }}
-                                onBlur={(e) => {
-                                  const newSalePrice = Number(e.target.value);
-                                  if (e.target.value === '' || isNaN(newSalePrice) || newSalePrice <= 0) return;
-                                  const cost = Number(prod.costPrice) || 0;
-                                  const newMargin = cost > 0 ? Number((((newSalePrice - cost) / cost) * 100).toFixed(1)) : 0;
-                                  persistProduct(prod, { salePrice: newSalePrice, profitMarginPercent: newMargin, manualSalePrice: true });
-                                }}
-                                className={`w-24 pl-6 pr-2 py-1.5 rounded-lg border text-xs text-right font-bold tabular-nums transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${
-                                  prod.manualSalePrice
-                                    ? 'bg-slate-800/80 border-emerald-500/40 text-emerald-400'
-                                    : 'bg-slate-800/30 border-slate-700 text-slate-300 cursor-not-allowed'
+                          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5 min-w-[260px]">
+                            {getProductInstallmentPlans(prod).map(({ cuotas, rate, finalPrice }) => (
+                              <div
+                                key={cuotas}
+                                className={`rounded-lg border px-2 py-1 text-center ${
+                                  themeDark ? 'border-slate-700/80 bg-slate-800/50' : 'border-slate-200 bg-slate-50'
                                 }`}
-                              />
-                            </div>
-                            <button
-                              type="button"
-                              role="switch"
-                              aria-checked={!!prod.manualSalePrice}
-                              title={prod.manualSalePrice ? 'Cambiar a cálculo automático' : 'Permitir edición manual del precio'}
-                              onClick={() => {
-                                const nextManual = !prod.manualSalePrice;
-                                const cost = Number(prod.costPrice) || 0;
-                                const margin = getProductMargin(prod);
-                                const nextSale = nextManual
-                                  ? (Number(prod.salePrice) || getAutoSalePrice(prod))
-                                  : Number((cost * (1 + margin / 100)).toFixed(2));
-                                setProducts(prev => prev.map(p => p.id === prod.id
-                                  ? { ...p, manualSalePrice: nextManual, salePrice: nextSale }
-                                  : p));
-                                persistProduct(prod, { manualSalePrice: nextManual, salePrice: nextSale, profitMarginPercent: margin });
-                              }}
-                              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500/40 ${prod.manualSalePrice ? 'bg-emerald-500' : 'bg-slate-600'}`}
-                            >
-                              <span className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform ${prod.manualSalePrice ? 'translate-x-[1.125rem]' : 'translate-x-1'}`} />
-                            </button>
-                            <span className={`w-9 text-xs font-semibold uppercase tracking-wide ${prod.manualSalePrice ? 'text-emerald-400' : 'text-slate-400'}`}>
-                              {prod.manualSalePrice ? 'Manual' : 'Auto'}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-3 text-center align-middle">
-                          <div className="inline-flex items-center justify-center gap-1">
-                            <div className="relative">
-                              <input
-                                type="number"
-                                step="0.1"
-                                min="0"
-                                max="100"
-                                value={getProductMargin(prod)}
-                                onFocus={(e) => e.target.select()}
-                                onChange={(e) => {
-                                  const newMargin = Number(e.target.value);
-                                  if (e.target.value !== '' && !isNaN(newMargin) && newMargin >= 0 && newMargin <= 100) {
-                                    const nextSale = Number(((Number(prod.costPrice) || 0) * (1 + newMargin / 100)).toFixed(2));
-                                    setProducts(prev => prev.map(p => p.id === prod.id
-                                      ? { ...p, profitMarginPercent: newMargin, salePrice: nextSale, manualSalePrice: false }
-                                      : p));
-                                  }
-                                }}
-                                onBlur={(e) => {
-                                  const newMargin = Number(e.target.value);
-                                  if (e.target.value === '' || isNaN(newMargin) || newMargin < 0 || newMargin > 100) return;
-                                  const nextSale = Number(((Number(prod.costPrice) || 0) * (1 + newMargin / 100)).toFixed(2));
-                                  persistProduct(prod, { profitMarginPercent: newMargin, salePrice: nextSale, manualSalePrice: false });
-                                }}
-                                className="w-16 pl-2 pr-5 py-1.5 rounded-lg border border-slate-700 bg-slate-800/50 text-xs font-semibold text-teal-300 text-right tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500/30 [appearance:textfield] [-moz-appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                              />
-                              <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">%</span>
-                            </div>
-                            <div className="flex flex-col overflow-hidden rounded-md border border-slate-700 bg-slate-800/70">
-                              <button
-                                type="button"
-                                onClick={() => stepProductMargin(prod, 1)}
-                                disabled={getProductMargin(prod) >= 100}
-                                title="Subir margen"
-                                aria-label="Subir margen"
-                                className="flex h-3.5 w-5 items-center justify-center text-slate-400 transition-colors hover:bg-slate-700/70 hover:text-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
                               >
-                                <ChevronUp className="w-3 h-3" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => stepProductMargin(prod, -1)}
-                                disabled={getProductMargin(prod) <= 0}
-                                title="Bajar margen"
-                                aria-label="Bajar margen"
-                                className="flex h-3.5 w-5 items-center justify-center border-t border-slate-700 text-slate-400 transition-colors hover:bg-slate-700/70 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-40"
-                              >
-                                <ChevronDown className="w-3 h-3" />
-                              </button>
-                            </div>
+                                <div className={`text-[10px] font-semibold whitespace-nowrap ${themeDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                                  {cuotas} cuotas - {rate}%
+                                </div>
+                                <div className="text-xs font-bold text-emerald-400 tabular-nums whitespace-nowrap">
+                                  ${finalPrice.toFixed(2)}
+                                </div>
+                              </div>
+                            ))}
                           </div>
                         </td>
                         <td className="py-2.5 px-3 text-center align-middle">
@@ -4296,7 +4209,7 @@ export default function CrediFluxApp() {
                     ))}
                     {sortedProducts.length === 0 && (
                       <tr>
-                        <td colSpan={7} className="py-10 px-4 text-center">
+                        <td colSpan={6} className="py-10 px-4 text-center">
                           <div className={`text-xs font-semibold ${themeDark ? 'text-slate-300' : 'text-slate-700'}`}>
                             {searchTerm ? 'No hay productos que coincidan con la búsqueda.' : 'No hay productos disponibles en stock.'}
                           </div>
@@ -7362,6 +7275,43 @@ export default function CrediFluxApp() {
                   </button>
                 </div>
 
+                {loan.type === 'dinero' && (
+                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 space-y-2">
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-amber-300">
+                      Tipo de abono (Efectivo)
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setCashPaymentType('interest_only')}
+                        className={`py-2 px-2 rounded-xl border font-bold text-xs transition-colors ${
+                          cashPaymentType === 'interest_only'
+                            ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                            : `border-slate-700 text-slate-400 hover:text-slate-200 ${settingsFieldTheme}`
+                        }`}
+                      >
+                        Abonar solo intereses
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCashPaymentType('capital')}
+                        className={`py-2 px-2 rounded-xl border font-bold text-xs transition-colors ${
+                          cashPaymentType === 'capital'
+                            ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                            : `border-slate-700 text-slate-400 hover:text-slate-200 ${settingsFieldTheme}`
+                        }`}
+                      >
+                        Abonar a capital
+                      </button>
+                    </div>
+                    <p className="text-[10px] text-slate-400 leading-relaxed">
+                      {cashPaymentType === 'interest_only'
+                        ? 'Solo se registra el interés de la cuota; el capital adeudado permanece intacto.'
+                        : 'El pago se descuenta del capital y recalcula automáticamente el interés de las cuotas restantes.'}
+                    </p>
+                  </div>
+                )}
+
                 <div>
                   <label htmlFor="quickpay-installment" className="block text-slate-300 font-semibold mb-1">
                     Pago de cuota nro
@@ -7540,11 +7490,20 @@ export default function CrediFluxApp() {
                   return;
                 }
                 const fd = new FormData(e.currentTarget);
+                const installmentRates = {
+                  '2': Number(fd.get('rate_2')) || 0,
+                  '3': Number(fd.get('rate_3')) || 0,
+                  '4': Number(fd.get('rate_4')) || 0,
+                  '5': Number(fd.get('rate_5')) || 0,
+                  '6': Number(fd.get('rate_6')) || 0,
+                };
                 const payload = {
                   id: productModal.data?.id,
                   name: fd.get('name'),
                   costPrice: fd.get('costPrice'),
-                  stock: fd.get('stock')
+                  stock: fd.get('stock'),
+                  isCash: fd.get('isCash') === 'on',
+                  installmentRates,
                 };
 
                 const res = await fetch('/api/products', {
@@ -7589,7 +7548,8 @@ export default function CrediFluxApp() {
                   step="any"
                   name="costPrice"
                   required
-                  defaultValue={productModal.data?.costPrice || ''}
+                  value={productFormCost}
+                  onChange={(e) => setProductFormCost(e.target.value)}
                   placeholder="650"
                   className={`w-full px-3 py-2 rounded-xl border font-bold ${settingsFieldTheme}`}
                 />
@@ -7597,9 +7557,8 @@ export default function CrediFluxApp() {
 
               <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3 py-2.5">
                 <p className="text-xs text-emerald-400/90 leading-relaxed">
-                  El <span className="font-semibold">margen de ganancia</span> y el{' '}
-                  <span className="font-semibold">precio de venta financiado</span> se gestionan directamente en la tabla de productos.
-                  El margen inicia en 30% por defecto.
+                  Configura el <span className="font-semibold">porcentaje de interés por cuotas (2 a 6)</span>; el{' '}
+                  <span className="font-semibold">precio de venta final</span> se calcula en tiempo real según el costo base.
                 </p>
               </div>
 
@@ -7608,9 +7567,56 @@ export default function CrediFluxApp() {
                 <input
                   type="number"
                   name="stock"
-                  defaultValue={productModal.data?.stock || 1}
+                  defaultValue={productModal.data?.stock ?? 1}
                   className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`}
                 />
+              </div>
+
+              <label className="flex items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-900/40 px-3 py-2 text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  name="isCash"
+                  defaultChecked={Boolean(productModal.data?.isCash)}
+                  className="h-4 w-4 accent-emerald-500 rounded"
+                />
+                <span className="font-semibold">Es dinero en efectivo (Efectivo / Capital)</span>
+              </label>
+
+              <div className="rounded-xl border border-slate-700/80 bg-slate-900/40 p-3 space-y-2">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-slate-300">
+                  Tasas de interés por cuotas (%)
+                </p>
+                <div className="grid grid-cols-5 gap-2">
+                  {PRODUCT_INSTALLMENT_TERMS.map((cuotas) => {
+                    const rateValue = productFormRates[String(cuotas)] ?? '';
+                    const previewPrice = computeInstallmentSalePrice(productFormCost, rateValue);
+                    return (
+                      <div key={cuotas}>
+                        <label className="block text-[10px] text-slate-400 font-semibold mb-1 text-center">
+                          {cuotas} cuotas
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          name={`rate_${cuotas}`}
+                          value={rateValue}
+                          onChange={(e) =>
+                            setProductFormRates((prev) => ({
+                              ...prev,
+                              [String(cuotas)]: e.target.value,
+                            }))
+                          }
+                          placeholder="0"
+                          className={`w-full px-2 py-1.5 rounded-lg border text-center font-bold tabular-nums ${settingsFieldTheme}`}
+                        />
+                        <div className="mt-1 text-center text-[10px] font-bold text-emerald-400 tabular-nums">
+                          ${previewPrice.toFixed(2)}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
               <div className="pt-2 flex justify-end gap-2">
                 <button

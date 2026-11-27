@@ -3,7 +3,12 @@ import {
   computeLoanStatus, checkWritePermission, getRequestUser, canAccessRecord,
   getStateForRequest, saveStateForRequest, buildPaymentsBody, normalizeDashboardState,
 } from '@/modules/payments/service';
-import { computeAbono, pendingBalance } from '@/modules/loans/abono';
+import {
+  computeAbono,
+  computeCashCapitalPayment,
+  computeCashInterestOnlyPayment,
+  pendingBalance,
+} from '@/modules/loans/abono';
 import { computeInstallmentPayment } from '@/modules/loans/installment';
 import { computeLoanProgress } from '@/modules/loans/progress';
 import { applyLoanPayment } from '@/modules/loans/apply';
@@ -39,7 +44,7 @@ export async function POST(request) {
     }
 
     const body = await request.json();
-    const { loanId, installmentNumber, amount, date, payAll = false, bcvRate } = body;
+    const { loanId, installmentNumber, amount, date, payAll = false, bcvRate, cashPaymentType } = body;
 
     if (!loanId) {
       return NextResponse.json({ success: false, error: 'ID de financiamiento requerido' }, { status: 400 });
@@ -61,9 +66,33 @@ export async function POST(request) {
     const isTotal = payAll === true || installmentNumber === 'all' || installmentNumber === 'total';
     const mode = body.mode === 'abono' || isTotal ? 'abono' : 'cuota';
 
+    const isCashLoan = loan.type === 'dinero';
+    const validCashType = isCashLoan && (cashPaymentType === 'interest_only' || cashPaymentType === 'capital')
+      ? cashPaymentType
+      : null;
+
     let calculation;
     try {
-      if (mode === 'abono') {
+      if (validCashType === 'interest_only') {
+        const remainingPrincipal = Number(loan.remainingPrincipal ?? loan.financedAmount ?? loan.principal ?? 0);
+        calculation = computeCashInterestOnlyPayment({
+          installments: loan.installments || [],
+          amount,
+          remainingPrincipal,
+          interestRate: Number(loan.interestRate) || 0,
+          paidDate: payDate,
+        });
+      } else if (validCashType === 'capital') {
+        const remainingPrincipal = Number(loan.remainingPrincipal ?? loan.financedAmount ?? loan.principal ?? 0);
+        calculation = computeCashCapitalPayment({
+          installments: loan.installments || [],
+          amount,
+          remainingPrincipal,
+          interestRate: Number(loan.interestRate) || 0,
+          paidDate: payDate,
+        });
+        loan.remainingPrincipal = calculation.newRemainingPrincipal;
+      } else if (mode === 'abono') {
         const balance = pendingBalance(loan.installments || []);
         calculation = computeAbono({
           installments: loan.installments || [],
