@@ -3440,7 +3440,16 @@ export default function CrediFluxApp() {
                         const paidCount = loan.stats?.paidCount || 0;
                         const totalCount = loan.stats?.totalInstallments || loan.installmentCount || 1;
                         const progressPct = loan.stats?.progressPercent || 0;
-                        const pendingAmount = Number(loan.stats?.pendingAmount) || 0;
+                        const rawPendingAmount = Number(loan.stats?.pendingAmount) || 0;
+                        const isCashLoan = loan.type === 'dinero';
+                        const cashBase = Number(loan.financedAmount ?? loan.principal ?? 0) || 0;
+                        const cashRate = Number(loan.interestRate) || 0;
+                        const displayTotalAmount = isCashLoan
+                          ? Number((((cashBase * (cashRate / 100)) * totalCount) + cashBase).toFixed(2))
+                          : (Number(loan.totalAmount) || 0);
+                        const pendingAmount = isCashLoan && rawPendingAmount > 0
+                          ? (Number(loan.remainingPrincipal ?? cashBase) || 0)
+                          : rawPendingAmount;
                         const coveredRaw = Number(loan.stats?.coveredInstallments ?? paidCount) || 0;
                         const remainingRaw = Number(loan.stats?.remainingEquivalent ?? (totalCount - paidCount)) || 0;
                         const fmtCuotas = (n) => Number.isInteger(n) ? String(n) : n.toFixed(1);
@@ -3472,7 +3481,7 @@ export default function CrediFluxApp() {
                                 <span className="font-semibold text-slate-200 tabular-nums">${(Number(loan.financedAmount) || 0).toFixed(2)}</span>
                               </td>
                               <td className="py-2.5 px-3 text-center whitespace-nowrap align-middle">
-                                <span className="font-bold text-emerald-400 tabular-nums">${(Number(loan.totalAmount) || 0).toFixed(2)}</span>
+                                <span className="font-bold text-emerald-400 tabular-nums">${displayTotalAmount.toFixed(2)}</span>
                                 <div className="text-xs text-slate-400">{loan.interestRate}% recargo</div>
                               </td>
                               <td className="py-2.5 px-3 align-middle">
