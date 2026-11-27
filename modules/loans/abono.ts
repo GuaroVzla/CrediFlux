@@ -341,3 +341,71 @@ export function computeCashCapitalPayment(input: CashPaymentInput): CashPaymentC
     recalculatedInterestTotal,
   };
 }
+
+/**
+ * Abono libre para financiamientos de productos:
+ * descuenta el monto abonado del saldo pendiente y redistribuye
+ * el nuevo saldo restante entre las cuotas pendientes.
+ */
+export function computeProductFreeAbono(input: AbonoInput): AbonoCalculation {
+  const { normalized, currentBalance, requested, applied, settled } = validatePaymentAmount(
+    input.installments,
+    input.amount,
+    'abono',
+  );
+  const pending = normalized.filter((inst) => !inst.paid);
+  const newBalance = roundMoney(Math.max(0, currentBalance - applied));
+  const distribution: AbonoDistributionItem[] = [];
+
+  if (settled || newBalance <= 0) {
+    for (const inst of pending) {
+      distribution.push({
+        number: inst.number,
+        before: inst.amount,
+        after: 0,
+        applied: inst.amount,
+        settled: true,
+        partial: false,
+      });
+      inst.amount = 0;
+      inst.paid = true;
+      inst.paidDate = input.paidDate || inst.paidDate || null;
+      inst.receiptRef = input.reference || inst.receiptRef || null;
+    }
+  } else {
+    const perInstallment = roundMoney(newBalance / pending.length);
+    let distributed = 0;
+    pending.forEach((inst, idx) => {
+      const before = inst.amount;
+      const nextAmount =
+        idx === pending.length - 1
+          ? roundMoney(Math.max(0, newBalance - distributed))
+          : perInstallment;
+      distributed = roundMoney(distributed + nextAmount);
+      inst.amount = nextAmount;
+      distribution.push({
+        number: inst.number,
+        before,
+        after: nextAmount,
+        applied: idx === 0 ? applied : 0,
+        settled: false,
+        partial: false,
+      });
+    });
+  }
+
+  const remainingPending = normalized.filter((inst) => !inst.paid);
+  return {
+    requestedAmount: requested,
+    appliedAmount: applied,
+    currentBalance,
+    newBalance,
+    remainingInstallments: remainingPending.length,
+    settledInstallments: settled ? pending.length : 0,
+    partialInstallment: null,
+    installmentAmount: remainingPending[0]?.amount ?? 0,
+    settled,
+    installments: normalized,
+    distribution,
+  };
+}

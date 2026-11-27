@@ -7,6 +7,7 @@ import {
   computeAbono,
   computeCashCapitalPayment,
   computeCashInterestOnlyPayment,
+  computeProductFreeAbono,
   pendingBalance,
 } from '@/modules/loans/abono';
 import { computeInstallmentPayment } from '@/modules/loans/installment';
@@ -94,7 +95,8 @@ export async function POST(request) {
         loan.remainingPrincipal = calculation.newRemainingPrincipal;
       } else if (mode === 'abono') {
         const balance = pendingBalance(loan.installments || []);
-        calculation = computeAbono({
+        const abonoFn = isCashLoan ? computeAbono : computeProductFreeAbono;
+        calculation = abonoFn({
           installments: loan.installments || [],
           amount: isTotal || amount == null || amount === '' ? balance : amount,
           paidDate: payDate,

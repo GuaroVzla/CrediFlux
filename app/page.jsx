@@ -27,7 +27,13 @@ import {
 } from '@/modules/products/pricing.js';
 import { fmtUsd, fmtBs } from '@/shared/lib/format.js';
 import { computeVisualSignature } from '@/shared/lib/visual-signature-client.js';
-import { computeAbono, pendingBalance } from '@/modules/loans/abono';
+import {
+  computeAbono,
+  computeCashCapitalPayment,
+  computeCashInterestOnlyPayment,
+  computeProductFreeAbono,
+  pendingBalance,
+} from '@/modules/loans/abono';
 import { computeInstallmentPayment } from '@/modules/loans/installment';
 import { computeLoanProgress } from '@/modules/loans/progress';
 
@@ -7217,34 +7223,53 @@ export default function CrediFluxApp() {
       {/* ============================================================== */}
       {quickPayModal.open && quickPayModal.loan && (() => {
         const loan = quickPayModal.loan;
+        const isCashLoan = loan.type === 'dinero';
         const unpaidInstallments = (loan.installments || []).filter(i => !i.paid);
         const currentBalance = pendingBalance(loan.installments);
-        const totalCount = Math.max(Number(loan.installmentCount) || 0, (loan.installments || []).length, 1);
+        const remainingPrincipal = Number(loan.remainingPrincipal ?? loan.financedAmount ?? loan.principal ?? 0);
+        const cashRate = Number(loan.interestRate) || 0;
+        const periodInterest = Number((remainingPrincipal * (cashRate / 100)).toFixed(2));
         const selected = unpaidInstallments.find(i => String(i.number) === String(quickPayInstallment)) || unpaidInstallments[0];
+        const todayStr = new Date().toISOString().slice(0, 10);
 
         let preview = null;
         let previewError = '';
         try {
-          if (quickPayMode === 'cuota') {
+          if (isCashLoan) {
+            if (cashPaymentType === 'interest_only') {
+              preview = computeCashInterestOnlyPayment({
+                installments: loan.installments || [],
+                amount: quickPayAmount,
+                remainingPrincipal,
+                interestRate: cashRate,
+                paidDate: todayStr,
+              });
+            } else {
+              preview = computeCashCapitalPayment({
+                installments: loan.installments || [],
+                amount: quickPayAmount,
+                remainingPrincipal,
+                interestRate: cashRate,
+                paidDate: todayStr,
+              });
+            }
+          } else if (quickPayMode === 'cuota') {
             preview = computeInstallmentPayment({
               installments: loan.installments || [],
               installmentNumber: selected?.number,
               amount: quickPayAmount,
-              paidDate: new Date().toISOString().slice(0, 10)
+              paidDate: todayStr,
             });
           } else {
-            preview = computeAbono({
+            preview = computeProductFreeAbono({
               installments: loan.installments || [],
               amount: quickPayAmount,
-              paidDate: new Date().toISOString().slice(0, 10)
+              paidDate: todayStr,
             });
           }
         } catch (err) {
           previewError = err?.message || 'Ingresa un monto válido';
         }
-        const previewProgress = preview
-          ? computeLoanProgress({ ...loan, installments: preview.installments })
-          : null;
 
         return (
           <div role="dialog" aria-modal="true" aria-label="Registrar abono o cuota" tabIndex={-1} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
@@ -7267,112 +7292,114 @@ export default function CrediFluxApp() {
               </div>
 
               <form onSubmit={handleRegisterPayment} className="space-y-4 mt-4 text-xs">
-                <div className="grid grid-cols-2 gap-2" role="group" aria-label="Tipo de pago">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuickPayMode('cuota');
-                      setQuickPayAmount(selected ? Number(selected.amount).toFixed(2) : '');
-                    }}
-                    className={`py-2 rounded-xl border font-bold transition-colors ${quickPayMode === 'cuota' ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300' : `border-slate-700 text-slate-400 hover:text-slate-200 ${settingsFieldTheme}`}`}
-                  >
-                    Pago de Cuota
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setQuickPayMode('abono')}
-                    className={`py-2 rounded-xl border font-bold transition-colors ${quickPayMode === 'abono' ? 'border-amber-500/50 bg-amber-500/15 text-amber-300' : `border-slate-700 text-slate-400 hover:text-slate-200 ${settingsFieldTheme}`}`}
-                  >
-                    Abono
-                  </button>
-                </div>
-
-                {loan.type === 'dinero' && (
+                {!isCashLoan ? (
+                  <div className="grid grid-cols-2 gap-2" role="group" aria-label="Tipo de pago">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickPayMode('cuota');
+                        setQuickPayAmount(selected ? Number(selected.amount).toFixed(2) : '');
+                      }}
+                      className={`py-2 rounded-xl border font-bold transition-colors ${quickPayMode === 'cuota' ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300' : `border-slate-700 text-slate-400 hover:text-slate-200 ${settingsFieldTheme}`}`}
+                    >
+                      Pago de Cuota
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setQuickPayMode('abono')}
+                      className={`py-2 rounded-xl border font-bold transition-colors ${quickPayMode === 'abono' ? 'border-amber-500/50 bg-amber-500/15 text-amber-300' : `border-slate-700 text-slate-400 hover:text-slate-200 ${settingsFieldTheme}`}`}
+                    >
+                      Abono Libre
+                    </button>
+                  </div>
+                ) : (
                   <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 space-y-2">
                     <p className="text-[11px] font-bold uppercase tracking-wide text-amber-300">
-                      Tipo de abono (Efectivo)
+                      Modalidad de abono (Efectivo)
                     </p>
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
-                        onClick={() => setCashPaymentType('interest_only')}
+                        onClick={() => {
+                          setCashPaymentType('interest_only');
+                          setQuickPayAmount(periodInterest > 0 ? periodInterest.toFixed(2) : '');
+                        }}
                         className={`py-2 px-2 rounded-xl border font-bold text-xs transition-colors ${
                           cashPaymentType === 'interest_only'
                             ? 'border-amber-400 bg-amber-500/20 text-amber-200'
                             : `border-slate-700 text-slate-400 hover:text-slate-200 ${settingsFieldTheme}`
                         }`}
                       >
-                        Abonar solo intereses
+                        Solo intereses
                       </button>
                       <button
                         type="button"
-                        onClick={() => setCashPaymentType('capital')}
+                        onClick={() => {
+                          setCashPaymentType('capital');
+                          setQuickPayAmount('');
+                        }}
                         className={`py-2 px-2 rounded-xl border font-bold text-xs transition-colors ${
                           cashPaymentType === 'capital'
                             ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
                             : `border-slate-700 text-slate-400 hover:text-slate-200 ${settingsFieldTheme}`
                         }`}
                       >
-                        Abonar a capital
+                        Abono a monto base
                       </button>
                     </div>
-                    <p className="text-[10px] text-slate-400 leading-relaxed">
-                      {cashPaymentType === 'interest_only'
-                        ? 'Solo se registra el interés de la cuota; el capital adeudado permanece intacto.'
-                        : 'El pago se descuenta del capital y recalcula automáticamente el interés de las cuotas restantes.'}
-                    </p>
+                  </div>
+                )}
+
+                {!isCashLoan && quickPayMode === 'cuota' && (
+                  <div>
+                    <label htmlFor="quickpay-installment" className="block text-slate-300 font-semibold mb-1">
+                      Cuota a pagar
+                    </label>
+                    <select
+                      id="quickpay-installment"
+                      value={selected ? String(selected.number) : ''}
+                      onChange={(e) => {
+                        setQuickPayInstallment(e.target.value);
+                        const next = unpaidInstallments.find(i => String(i.number) === e.target.value);
+                        if (next) setQuickPayAmount(Number(next.amount).toFixed(2));
+                      }}
+                      disabled={unpaidInstallments.length === 0}
+                      className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`}
+                    >
+                      {unpaidInstallments.length === 0 && <option value="">No hay cuotas pendientes</option>}
+                      {unpaidInstallments.map(inst => (
+                        <option key={inst.number} value={inst.number}>
+                          Cuota #{inst.number} — ${Number(inst.amount).toFixed(2)} (Vence: {inst.dueDate})
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 )}
 
                 <div>
-                  <label htmlFor="quickpay-installment" className="block text-slate-300 font-semibold mb-1">
-                    Pago de cuota nro
-                  </label>
-                  <select
-                    id="quickpay-installment"
-                    value={selected ? String(selected.number) : ''}
-                    onChange={(e) => {
-                      setQuickPayInstallment(e.target.value);
-                      const next = unpaidInstallments.find(i => String(i.number) === e.target.value);
-                      if (next) setQuickPayAmount(Number(next.amount).toFixed(2));
-                    }}
-                    disabled={unpaidInstallments.length === 0}
-                    className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`}
-                  >
-                    {unpaidInstallments.length === 0 && <option value="">No hay cuotas pendientes</option>}
-                    {unpaidInstallments.map(inst => (
-                      <option key={inst.number} value={inst.number}>
-                        Cuota #{inst.number} — ${Number(inst.amount).toFixed(2)} (Vence: {inst.dueDate})
-                      </option>
-                    ))}
-                  </select>
-                  <p className="mt-1.5 text-slate-400">
-                    Preseleccionamos la cuota actual; puedes cambiarla si el pago corresponde a otra.
-                  </p>
-                </div>
-
-                <div>
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <label htmlFor="quickpay-amount" className="block text-slate-300 font-semibold">
-                      {quickPayMode === 'cuota' ? 'Monto de la cuota ($)' : 'Abono ($)'}
+                      {isCashLoan
+                        ? (cashPaymentType === 'interest_only' ? 'Monto de interés ($)' : 'Abono a monto base ($)')
+                        : (quickPayMode === 'cuota' ? 'Monto de la cuota ($)' : 'Monto del abono ($)')}
                     </label>
-                    {quickPayMode === 'abono' && (
-                      <div className="flex gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setQuickPayAmount(selected ? Number(selected.amount).toFixed(2) : currentBalance.toFixed(2))}
-                          className="px-2 py-0.5 rounded-lg border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10 font-semibold"
-                        >
-                          Cuota actual
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setQuickPayAmount(currentBalance.toFixed(2))}
-                          className="px-2 py-0.5 rounded-lg border border-amber-500/30 text-amber-400 hover:bg-amber-500/10 font-semibold"
-                        >
-                          Liquidar saldo
-                        </button>
-                      </div>
+                    {!isCashLoan && quickPayMode === 'abono' && (
+                      <button
+                        type="button"
+                        onClick={() => setQuickPayAmount(currentBalance.toFixed(2))}
+                        className="px-2 py-0.5 rounded-lg border border-amber-500/30 text-amber-400 hover:bg-amber-500/10 font-semibold"
+                      >
+                        Liquidar saldo
+                      </button>
+                    )}
+                    {isCashLoan && cashPaymentType === 'interest_only' && periodInterest > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setQuickPayAmount(periodInterest.toFixed(2))}
+                        className="px-2 py-0.5 rounded-lg border border-amber-500/30 text-amber-400 hover:bg-amber-500/10 font-semibold"
+                      >
+                        Interés del periodo (${periodInterest.toFixed(2)})
+                      </button>
                     )}
                   </div>
                   <input
@@ -7380,66 +7407,61 @@ export default function CrediFluxApp() {
                     type="number"
                     step="0.01"
                     min="0.01"
-                    max={currentBalance.toFixed(2)}
+                    max={isCashLoan ? (cashPaymentType === 'capital' ? remainingPrincipal.toFixed(2) : undefined) : currentBalance.toFixed(2)}
                     value={quickPayAmount}
                     onChange={(e) => setQuickPayAmount(e.target.value)}
-                    readOnly={quickPayMode === 'cuota'}
+                    readOnly={!isCashLoan && quickPayMode === 'cuota'}
                     placeholder="0.00"
                     required
-                    className={`w-full px-3 py-2 rounded-xl border font-bold ${quickPayMode === 'cuota' ? 'text-slate-300' : 'text-emerald-400'} ${settingsFieldTheme}`}
+                    className={`w-full px-3 py-2 rounded-xl border font-bold ${!isCashLoan && quickPayMode === 'cuota' ? 'text-slate-300' : 'text-emerald-400'} ${settingsFieldTheme}`}
                   />
                 </div>
 
                 <section className={`rounded-2xl border px-3 py-2.5 space-y-1.5 ${settingsModalBorderCls}`}>
-                  <p className="text-xs font-bold uppercase tracking-wide text-emerald-400/80 mb-1">Resumen en tiempo real</p>
-                  <div className="flex items-center justify-between text-slate-300">
-                    <span>Cuotas totales (pactadas)</span>
-                    <span className="font-semibold tabular-nums">{totalCount}</span>
-                  </div>
-                  <div className="flex items-center justify-between text-slate-300">
-                    <span>Saldo pendiente actual</span>
-                    <span className="font-semibold tabular-nums">${currentBalance.toFixed(2)}</span>
-                  </div>
-                  <div className="flex items-center justify-between text-slate-300">
-                    <span>Monto a aplicar</span>
-                    <span className="font-semibold tabular-nums text-emerald-400">${(preview?.appliedAmount || 0).toFixed(2)}</span>
-                  </div>
-                  <div className="flex items-center justify-between text-slate-300">
-                    <span>Cuotas liquidadas ahora</span>
-                    <span className="font-semibold tabular-nums">{preview?.settledInstallments || 0}</span>
-                  </div>
-                  <div className="flex items-center justify-between text-slate-300">
-                    <span>Cuotas restantes</span>
-                    <span className="font-semibold tabular-nums">{preview?.remainingInstallments ?? unpaidInstallments.length}</span>
-                  </div>
-                  <div className="flex items-center justify-between text-slate-300">
-                    <span>Nuevo saldo pendiente</span>
-                    <span className="font-bold tabular-nums text-amber-400">${(preview?.newBalance ?? currentBalance).toFixed(2)}</span>
-                  </div>
-                  <div className="flex items-center justify-between text-slate-300">
-                    <span>Nuevo valor estimado por cuota</span>
-                    <span className="font-semibold tabular-nums">
-                      {preview && !preview.settled ? `$${preview.installmentAmount.toFixed(2)}` : '—'}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between text-slate-300">
-                    <span>Progreso de pago</span>
-                    <span className="font-bold tabular-nums text-emerald-400">{previewProgress?.progressPercent || 0}%</span>
-                  </div>
-                  <div className="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-500"
-                      style={{ width: `${previewProgress?.progressPercent || 0}%` }}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between text-slate-400">
-                    <span>Cuotas cubiertas (incluye abonos)</span>
-                    <span className="tabular-nums">{previewProgress?.coveredInstallments?.toFixed(2) || '0.00'} / {totalCount}</span>
-                  </div>
-                  {preview?.partialInstallment && (
-                    <p className="pt-1 text-amber-400">
-                      Cuota #{preview.partialInstallment.number} queda parcialmente abonada: ${preview.partialInstallment.remaining.toFixed(2)} pendientes.
-                    </p>
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-emerald-400/80 mb-1">Resumen en tiempo real</p>
+                  {isCashLoan ? (
+                    <>
+                      <div className="flex items-center justify-between text-slate-300">
+                        <span>Monto base pendiente actual</span>
+                        <span className="font-semibold tabular-nums">${remainingPrincipal.toFixed(2)}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-slate-300">
+                        <span>{cashPaymentType === 'interest_only' ? 'Interés aplicado' : 'Abono a monto base'}</span>
+                        <span className="font-semibold tabular-nums text-emerald-400">${(preview?.appliedAmount || 0).toFixed(2)}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-slate-300">
+                        <span>Nuevo monto base pendiente</span>
+                        <span className="font-bold tabular-nums text-amber-400">${(preview?.newRemainingPrincipal ?? remainingPrincipal).toFixed(2)}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-slate-300">
+                        <span>Interés siguiente periodo ({cashRate}%)</span>
+                        <span className="font-semibold tabular-nums text-teal-300">
+                          ${(preview?.recalculatedInterestTotal ?? periodInterest).toFixed(2)}
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between text-slate-300">
+                        <span>Saldo pendiente actual</span>
+                        <span className="font-semibold tabular-nums">${currentBalance.toFixed(2)}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-slate-300">
+                        <span>Monto aplicado</span>
+                        <span className="font-semibold tabular-nums text-emerald-400">${(preview?.appliedAmount || 0).toFixed(2)}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-slate-300">
+                        <span>Nuevo saldo pendiente</span>
+                        <span className="font-bold tabular-nums text-amber-400">${(preview?.newBalance ?? currentBalance).toFixed(2)}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-slate-300">
+                        <span>Cuotas restantes</span>
+                        <span className="font-semibold tabular-nums">
+                          {preview?.remainingInstallments ?? unpaidInstallments.length}
+                          {preview && !preview.settled ? ` × $${preview.installmentAmount.toFixed(2)}` : ''}
+                        </span>
+                      </div>
+                    </>
                   )}
                   {preview?.settled && (
                     <p className="pt-1 text-emerald-400 font-semibold">
