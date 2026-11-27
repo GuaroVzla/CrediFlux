@@ -45,12 +45,14 @@ export async function POST(request) {
     const normalizeInstallmentRates = (raw, fallback = null) => {
       const source = raw && typeof raw === 'object' ? raw : fallback;
       if (!source || typeof source !== 'object') {
-        return { '2': 0, '3': 0, '4': 0, '5': 0, '6': 0 };
+        return {};
       }
       const out = {};
       for (const k of ['2', '3', '4', '5', '6']) {
         const val = Number(source[k]);
-        out[k] = Number.isFinite(val) && val >= 0 ? Number(val.toFixed(2)) : 0;
+        if (Number.isFinite(val) && val > 0) {
+          out[k] = Number(val.toFixed(2));
+        }
       }
       return out;
     };

@@ -21,13 +21,13 @@ export function computeInstallmentSalePrice(costPrice, ratePercent) {
 }
 
 export function getProductInstallmentPlans(prod) {
-  return PRODUCT_INSTALLMENT_TERMS.map((cuotas) => {
+  return PRODUCT_INSTALLMENT_TERMS.reduce((acc, cuotas) => {
     const rawRate = Number(prod?.installmentRates?.[String(cuotas)]);
-    const rate = Number.isFinite(rawRate) && rawRate >= 0 ? rawRate : 0;
-    return {
-      cuotas,
-      rate,
-      finalPrice: computeInstallmentSalePrice(prod?.costPrice, rate),
-    };
-  });
+    const rate = Number.isFinite(rawRate) && rawRate > 0 ? Number(rawRate.toFixed(2)) : 0;
+    if (rate <= 0) return acc;
+    const finalPrice = computeInstallmentSalePrice(prod?.costPrice, rate);
+    if (finalPrice <= 0) return acc;
+    acc.push({ cuotas, rate, finalPrice });
+    return acc;
+  }, []);
 }

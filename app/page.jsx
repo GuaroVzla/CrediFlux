@@ -4140,23 +4140,35 @@ export default function CrediFluxApp() {
                           </span>
                         </td>
                         <td className="py-2.5 px-3 align-middle">
-                          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5 min-w-[260px]">
-                            {getProductInstallmentPlans(prod).map(({ cuotas, rate, finalPrice }) => (
-                              <div
-                                key={cuotas}
-                                className={`rounded-lg border px-2 py-1 text-center ${
-                                  themeDark ? 'border-slate-700/80 bg-slate-800/50' : 'border-slate-200 bg-slate-50'
-                                }`}
-                              >
-                                <div className={`text-[10px] font-semibold whitespace-nowrap ${themeDark ? 'text-slate-300' : 'text-slate-600'}`}>
-                                  {cuotas} cuotas - {rate}%
-                                </div>
-                                <div className="text-xs font-bold text-emerald-400 tabular-nums whitespace-nowrap">
-                                  ${finalPrice.toFixed(2)}
-                                </div>
+                          {(() => {
+                            const activePlans = getProductInstallmentPlans(prod);
+                            if (activePlans.length === 0) {
+                              return (
+                                <span className={`text-[11px] italic ${themeDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                                  Sin planes configurados
+                                </span>
+                              );
+                            }
+                            return (
+                              <div className="flex flex-wrap items-center gap-1.5 min-w-[180px] max-w-md">
+                                {activePlans.map(({ cuotas, rate, finalPrice }) => (
+                                  <div
+                                    key={cuotas}
+                                    className={`min-w-[84px] max-w-full overflow-hidden rounded-lg border px-2 py-1 text-center ${
+                                      themeDark ? 'border-slate-700/80 bg-slate-800/50' : 'border-slate-200 bg-slate-50'
+                                    }`}
+                                  >
+                                    <div className={`text-[10px] font-semibold leading-tight break-words tabular-nums ${themeDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                                      {cuotas}c · {rate}%
+                                    </div>
+                                    <div className="mt-0.5 text-xs font-bold leading-tight text-emerald-400 tabular-nums break-words">
+                                      ${finalPrice.toFixed(2)}
+                                    </div>
+                                  </div>
+                                ))}
                               </div>
-                            ))}
-                          </div>
+                            );
+                          })()}
                         </td>
                         <td className="py-2.5 px-3 text-center align-middle">
                           <span className={`inline-flex items-center justify-center gap-1 min-w-[74px] px-2.5 py-1 rounded-full font-bold text-xs tabular-nums ${prod.stock > 0 ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/10 text-rose-400'
@@ -7490,13 +7502,15 @@ export default function CrediFluxApp() {
                   return;
                 }
                 const fd = new FormData(e.currentTarget);
-                const installmentRates = {
-                  '2': Number(fd.get('rate_2')) || 0,
-                  '3': Number(fd.get('rate_3')) || 0,
-                  '4': Number(fd.get('rate_4')) || 0,
-                  '5': Number(fd.get('rate_5')) || 0,
-                  '6': Number(fd.get('rate_6')) || 0,
-                };
+                const rawCost = fd.get('costPrice');
+                const installmentRates = {};
+                for (const c of PRODUCT_INSTALLMENT_TERMS) {
+                  const rateVal = Number(fd.get(`rate_${c}`));
+                  const finalPrice = computeInstallmentSalePrice(rawCost, rateVal);
+                  if (Number.isFinite(rateVal) && rateVal > 0 && finalPrice > 0) {
+                    installmentRates[String(c)] = Number(rateVal.toFixed(2));
+                  }
+                }
                 const payload = {
                   id: productModal.data?.id,
                   name: fd.get('name'),

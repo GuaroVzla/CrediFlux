@@ -22,19 +22,24 @@ describe('modules/products/pricing', () => {
     expect(computeInstallmentSalePrice(100, -10)).toBe(100);
   });
 
-  it('genera los planes de 2 a 6 cuotas de manera consistente', () => {
+  it('genera solo los planes de 2 a 6 cuotas con monto y tasa distintos de cero', () => {
     const plans = getProductInstallmentPlans({
       costPrice: 100,
-      installmentRates: { '2': 10, '3': 15, '4': 20, '5': 25, '6': 30 },
+      installmentRates: { '2': 10, '3': 0, '4': 20, '5': '', '6': 30 },
     });
 
-    expect(plans.map((p) => p.cuotas)).toEqual(PRODUCT_INSTALLMENT_TERMS);
+    expect(plans.map((p) => p.cuotas)).toEqual([2, 4, 6]);
     expect(plans).toEqual([
       { cuotas: 2, rate: 10, finalPrice: 110 },
-      { cuotas: 3, rate: 15, finalPrice: 115 },
       { cuotas: 4, rate: 20, finalPrice: 120 },
-      { cuotas: 5, rate: 25, finalPrice: 125 },
       { cuotas: 6, rate: 30, finalPrice: 130 },
     ]);
+
+    expect(
+      getProductInstallmentPlans({
+        costPrice: 0,
+        installmentRates: { '2': 10, '3': 15 },
+      })
+    ).toEqual([]);
   });
 });

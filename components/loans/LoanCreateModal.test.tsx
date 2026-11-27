@@ -28,8 +28,8 @@ function makeProps(overrides: Record<string, unknown> = {}) {
       { id: 'cli_2', name: 'Luis', dni: 'V-2' },
     ],
     availableProducts: [
-      { id: 'p1', name: 'Laptop', stock: 5, costPrice: 500, installmentRates: { '2': 10, '3': 15, '4': 20, '5': 25, '6': 30 } },
-      { id: 'p2', name: 'Tablet', stock: 3, costPrice: 300, installmentRates: { '2': 10, '3': 12, '4': 15, '5': 18, '6': 20 } },
+      { id: 'p1', name: 'Laptop', stock: 5, costPrice: 500, installmentRates: { '2': 10, '3': 0, '4': 20, '5': 0, '6': 30 } },
+      { id: 'p2', name: 'Tablet', stock: 3, costPrice: 300, installmentRates: { '2': 10, '3': 12, '4': 0, '5': 18, '6': 20 } },
     ],
     pricedItems: [{ productId: 'p1', quantity: 1, subtotal: 500, product: { name: 'Laptop' } }],
     base: 500,
@@ -86,7 +86,7 @@ describe('LoanCreateModal', () => {
     expect(props.onItemsChange).toHaveBeenCalledWith([{ productId: 'p2', quantity: 1 }])
   })
 
-  it('muestra cantidad y cuotas (2 a 6) y actualiza monto base al cambiar cantidad', () => {
+  it('muestra cantidad y solo cuotas activas (> 0) y actualiza monto base al cambiar cantidad', () => {
     const props = makeProps()
     render(<LoanCreateModal {...props} />)
 
@@ -95,7 +95,10 @@ describe('LoanCreateModal', () => {
     expect(props.onPatch).toHaveBeenCalledWith({ principal: 1000 })
     expect(props.onItemsChange).toHaveBeenCalledWith([{ productId: 'p1', quantity: 2 }])
 
-    const cuotasSelect = screen.getByLabelText('Cuotas (2 a 6)') as HTMLSelectElement
+    const cuotasSelect = screen.getByLabelText('Cuotas configuradas') as HTMLSelectElement
+    const options = Array.from(cuotasSelect.options).map((o) => o.value)
+    expect(options).toEqual(['2', '4', '6'])
+
     fireEvent.change(cuotasSelect, { target: { value: '6' } })
     expect(props.onPatch).toHaveBeenCalledWith({
       installmentCount: 6,

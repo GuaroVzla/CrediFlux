@@ -82,6 +82,7 @@ export default function LoanCreateModal({
   const selectedItem = pricedItems[0] || null;
   const selectedProduct = inStockProducts.find((p) => String(p.id) === String(selectedItem?.productId || '')) || null;
   const selectedStock = Number(selectedProduct?.stock) || 0;
+  const activePlans = selectedProduct ? getProductInstallmentPlans(selectedProduct) : [];
   const rateLocked = Boolean(selectedProduct) && !draft.interestRateUnlocked && interestMode === 'percent';
 
   const getUnitCost = (product: LoanCreateProduct | null) => {
@@ -92,9 +93,11 @@ export default function LoanCreateModal({
   const handleSelectProduct = (product: LoanCreateProduct) => {
     const stock = Number(product.stock) || 0;
     const qty = stock === 1 ? 1 : Math.min(Math.max(1, Number(selectedItem?.quantity) || 1), stock || 1);
-    const cuotas = Math.min(6, Math.max(2, Number(draft.installmentCount) || 4));
-    const rawRate = product.installmentRates?.[String(cuotas)];
-    const rateForCuotas = Number.isFinite(Number(rawRate)) ? Number(rawRate) : 0;
+    const plans = getProductInstallmentPlans(product);
+    const currentCuotas = Number(draft.installmentCount) || 4;
+    const matchedPlan = plans.find((p) => p.cuotas === currentCuotas) || plans[0] || null;
+    const cuotas = matchedPlan ? matchedPlan.cuotas : Math.min(6, Math.max(2, currentCuotas));
+    const rateForCuotas = matchedPlan ? matchedPlan.rate : 0;
     const isCashProduct = Boolean(product.isCash) || String(product.category || '').toLowerCase() === 'efectivo' || /\befectivo\b/i.test(product.name);
     const nextPrincipal = Number((getUnitCost(product) * qty).toFixed(2));
     onPatch({
@@ -110,8 +113,8 @@ export default function LoanCreateModal({
   };
 
   const handleCuotasChange = (cuotas: number) => {
-    const rawRate = selectedProduct?.installmentRates?.[String(cuotas)];
-    const rateForCuotas = Number.isFinite(Number(rawRate)) ? Number(rawRate) : 0;
+    const matchedPlan = activePlans.find((p) => p.cuotas === cuotas);
+    const rateForCuotas = matchedPlan ? matchedPlan.rate : 0;
     onPatch({
       installmentCount: cuotas,
       interestRate: rateForCuotas,
@@ -232,16 +235,20 @@ export default function LoanCreateModal({
                               )}
                             </td>
                             <td className="px-2 py-1.5 align-middle">
-                              <div className="flex flex-wrap gap-1">
-                                {plans.map(({ cuotas, finalPrice }) => (
-                                  <span
-                                    key={cuotas}
-                                    className="inline-flex items-center rounded border border-slate-700/80 bg-slate-800/70 px-1.5 py-0.5 text-[10px] font-medium text-slate-200 tabular-nums whitespace-nowrap"
-                                  >
-                                    {cuotas} cuotas - ${finalPrice.toFixed(2)}
-                                  </span>
-                                ))}
-                              </div>
+                              {plans.length === 0 ? (
+                                <span className="text-[10px] italic text-slate-400">Sin cuotas activas</span>
+                              ) : (
+                                <div className="flex flex-wrap gap-1">
+                                  {plans.map(({ cuotas, finalPrice }) => (
+                                    <span
+                                      key={cuotas}
+                                      className="inline-flex items-center rounded border border-slate-700/80 bg-slate-800/70 px-1.5 py-0.5 text-[10px] font-medium text-slate-200 tabular-nums whitespace-nowrap"
+                                    >
+                                      {cuotas} cuotas - ${finalPrice.toFixed(2)}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
                             </td>
                             <td className="px-2 py-1.5 text-right tabular-nums align-middle">{Number(product.stock) || 0}</td>
                           </tr>
@@ -277,22 +284,24 @@ export default function LoanCreateModal({
                   </div>
                   <div className="min-w-0">
                     <label className={labelCls} htmlFor="create-installment-count">
-                      Cuotas (2 a 6)
+                      Cuotas configuradas
                     </label>
                     <select
                       id="create-installment-count"
-                      value={Number(draft.installmentCount) || 4}
+                      value={activePlans.some((p) => p.cuotas === Number(draft.installmentCount)) ? Number(draft.installmentCount) : (activePlans[0]?.cuotas ?? '')}
+                      disabled={activePlans.length === 0}
                       onChange={(event) => handleCuotasChange(Number(event.target.value))}
                       className={`${controlCls} mt-0.5 font-bold`}
                     >
-                      {[2, 3, 4, 5, 6].map((c) => {
-                        const r = selectedProduct.installmentRates?.[String(c)];
-                        return (
-                          <option key={c} value={c}>
-                            {c} cuotas {r !== undefined ? `(${r}% interés)` : ''}
+                      {activePlans.length === 0 ? (
+                        <option value="">Sin cuotas configuradas (0%)</option>
+                      ) : (
+                        activePlans.map(({ cuotas, rate: r }) => (
+                          <option key={cuotas} value={cuotas}>
+                            {cuotas} cuotas ({r}% interés)
                           </option>
-                        );
-                      })}
+                        ))
+                      )}
                     </select>
                   </div>
                 </div>
