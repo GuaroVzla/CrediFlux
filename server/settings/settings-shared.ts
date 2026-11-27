@@ -4,9 +4,21 @@
 // duplicar reglas de enmascarado ni de proveedores permitidos.
 // -----------------------------------------------------------------------------
 
-import { INTERNAL_OCR_CONFIG } from '@/server/services/ocr.js';
-
 export const ALLOWED_PROVIDERS = ['openai', 'gemini', 'ocrspace', 'tesseract'];
+
+export const INTERNAL_OCR_CONFIG = {
+  tesseract: {
+    id: 'tesseract',
+    name: 'Tesseract.js (Motor Local)',
+    internalLicense: true,
+    licenseLabel: 'Licencia interna: No requerida (motor local integrado, sin límites de API)',
+    requiresUserKey: false,
+  },
+};
+
+export function getInternalOcrConfig(provider: string) {
+  return (INTERNAL_OCR_CONFIG as Record<string, any>)[provider] || null;
+}
 
 export function maskKey(key: string | undefined | null) {
   if (!key) return '';

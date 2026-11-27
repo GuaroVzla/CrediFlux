@@ -54,7 +54,32 @@ const nextConfig = {
 
   // Vercel elimina archivos no rastreados del bundle serverless. Forzamos la inclusión
   // del worker, el core embebido (.wasm.js) y los .traineddata de public/tessdata.
-  outputFileTracingIncludes: OCR_INCLUDES
+  outputFileTracingIncludes: OCR_INCLUDES,
+
+  // Excluir binarios/motores de otros dialectos SQL, DLL de Windows, .wasm crudos no usados
+  // por tesseract-worker.cjs y herramientas de testing para reducir drásticamente el
+  // almacenamiento de funciones serverless en Vercel.
+  outputFileTracingExcludes: {
+    '*': [
+      './node_modules/@prisma/client/runtime/query_engine_bg.cockroachdb.*',
+      './node_modules/@prisma/client/runtime/query_engine_bg.mysql.*',
+      './node_modules/@prisma/client/runtime/query_engine_bg.sqlserver.*',
+      './node_modules/@prisma/client/runtime/query_engine_bg.sqlite.*',
+      './node_modules/@prisma/client/runtime/query_compiler_bg.cockroachdb.*',
+      './node_modules/@prisma/client/runtime/query_compiler_bg.mysql.*',
+      './node_modules/@prisma/client/runtime/query_compiler_bg.sqlserver.*',
+      './node_modules/@prisma/client/runtime/query_compiler_bg.sqlite.*',
+      './node_modules/.prisma/client/query_engine-windows.dll.node',
+      './node_modules/tesseract.js-core/*.wasm',
+      './node_modules/@playwright/**',
+      './node_modules/playwright/**',
+      './node_modules/playwright-core/**',
+      './node_modules/vitest/**',
+      './node_modules/jsdom/**',
+      './node_modules/typescript/**',
+      './node_modules/@testing-library/**',
+    ],
+  },
 };
 
 export default nextConfig;

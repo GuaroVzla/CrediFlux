@@ -198,7 +198,7 @@ export async function runTesseractRecognition(imageBuffer, langs = 'spa+eng', op
     diagnostics.workerLogTail = readWorkerLogTail();
   };
 
-  const baseLogger = options.logger || (() => {});
+  const baseLogger = options.logger || (() => { });
   const workerOptions = {
     cacheMethod: 'none',
     ...(options.workerOptions || {})
@@ -226,8 +226,8 @@ export async function runTesseractRecognition(imageBuffer, langs = 'spa+eng', op
       const pct = Number.isFinite(Number(event?.progress)) ? Math.round(Number(event.progress) * 100) : null;
       diagnostics.progress.push(pct === null ? status : `${status} ${pct}%`);
       if (diagnostics.progress.length > 20) diagnostics.progress.shift();
-    } catch {}
-    try { baseLogger(event); } catch {}
+    } catch { }
+    try { baseLogger(event); } catch { }
   };
 
   const requestedLangPath = workerOptions.langPath || options.langPath || process.env.TESSERACT_LANG_PATH || null;
@@ -285,7 +285,7 @@ export async function runTesseractRecognition(imageBuffer, langs = 'spa+eng', op
     diagnostics.phase = 'workerReady';
     if (timedOut) {
       // Si el timeout ganó la carrera, liberar el worker en cuanto exista.
-      createdWorker.terminate().catch(() => {});
+      createdWorker.terminate().catch(() => { });
     }
     return createdWorker;
   }).catch((err) => {
@@ -354,22 +354,9 @@ export async function runTesseractRecognition(imageBuffer, langs = 'spa+eng', op
   }
 }
 
-/**
- * Configuración interna de proveedores OCR que no requieren clave manual del usuario.
- */
-export const INTERNAL_OCR_CONFIG = {
-  tesseract: {
-    id: 'tesseract',
-    name: 'Tesseract.js (Motor Local)',
-    internalLicense: true,
-    licenseLabel: 'Licencia interna: No requerida (motor local integrado, sin límites de API)',
-    requiresUserKey: false,
-  },
-};
+import { INTERNAL_OCR_CONFIG, getInternalOcrConfig } from '@/server/settings/settings-shared';
 
-export function getInternalOcrConfig(provider) {
-  return INTERNAL_OCR_CONFIG[provider] || null;
-}
+export { INTERNAL_OCR_CONFIG, getInternalOcrConfig };
 
 
 /**
@@ -807,10 +794,12 @@ Responde ÚNICAMENTE en JSON válido con este formato:
           response_format: { type: 'json_object' },
           messages: [
             { role: 'system', content: SYSTEM_PROMPT },
-            { role: 'user', content: [
-              { type: 'text', text: 'Extrae con máxima precisión los datos financieros de este comprobante bancario venezolano:' },
-              { type: 'image_url', image_url: { url: `data:${mimeType};base64,${base64Data}` } }
-            ]}
+            {
+              role: 'user', content: [
+                { type: 'text', text: 'Extrae con máxima precisión los datos financieros de este comprobante bancario venezolano:' },
+                { type: 'image_url', image_url: { url: `data:${mimeType};base64,${base64Data}` } }
+              ]
+            }
           ],
           max_tokens: 600,
           temperature: 0.0
@@ -858,10 +847,12 @@ Responde ÚNICAMENTE en JSON válido con este formato:
         signal: AbortSignal.timeout(25000),
         body: JSON.stringify({
           generationConfig: { responseMimeType: 'application/json', temperature: 0.0 },
-          contents: [{ parts: [
-            { text: `${SYSTEM_PROMPT}\n\nAnaliza la imagen adjunta y devuelve ÚNICAMENTE el objeto JSON estructurado.` },
-            { inline_data: { mime_type: mimeType, data: base64Data } }
-          ]}]
+          contents: [{
+            parts: [
+              { text: `${SYSTEM_PROMPT}\n\nAnaliza la imagen adjunta y devuelve ÚNICAMENTE el objeto JSON estructurado.` },
+              { inline_data: { mime_type: mimeType, data: base64Data } }
+            ]
+          }]
         })
       });
 
@@ -953,7 +944,7 @@ Responde ÚNICAMENTE en JSON válido con este formato:
   if (provider === 'tesseract') {
     try {
       const langs = model || 'spa+eng';
-      const rec = await runTesseractRecognition(imageBuffer, langs, { logger: () => {} });
+      const rec = await runTesseractRecognition(imageBuffer, langs, { logger: () => { } });
       const rawText = String(rec.rawText || '');
       if (!rawText.trim()) {
         return { success: false, provider: 'Tesseract.js (Motor Local)', error: 'No se detectó texto en la imagen con el motor local. Sube una foto más nítida y bien iluminada.', data: emptyOcrData() };

@@ -3,24 +3,26 @@
 > Reglas completas: `AGENTS.md` → "Checkpoint de ejecución". Archivo conciso; sin logs.
 
 ## Estado actual
-- **ID / tarea:** `VERCEL-FUNCTION-STORAGE` — Diagnóstico y reducción de almacenamiento de funciones en Vercel (9.43 GB / 10 GB)
-- **Actualizado:** 2026-11-26T21:16:56-04:00 · **Modelo/agente:** Gemini 4 Hydrogen (Medium)
-- **Estado general:** `en_progreso`
+- **ID / tarea:** `IDLE` — sin tarea activa (última tarea: `VERCEL-FUNCTION-STORAGE`, completada)
+- **Actualizado:** 2026-11-26T21:22:00-04:00 · **Modelo/agente:** Gemini 4 Hydrogen (Medium)
+- **Estado general:** `completado`
 
 ## Plan (pasos atómicos)
 | # | Paso | Estado | Artefacto / resultado |
 |---|------|--------|-----------------------|
-| 1 | Verificar estado Git y crear punto de respaldo | en_progreso | `git status`, rama/commit |
-| 2 | Auditar tamaño de funciones serverless (`.next/server`, `node_modules`, `next.config.mjs`, `.vercelignore`, `vercel.json`) | pendiente | diagnóstico de los 9.43 GB |
-| 3 | Aplicar optimizaciones (exclusiones de tracing, `.vercelignore`, dependencias/archivos pesados) | pendiente | `next.config.mjs`, `.vercelignore`, etc. |
-| 4 | Verificar build, tamaño de `.next/server` / nft y pruebas (`npm test`, `npm run build`) | pendiente | reducción medible |
-| 5 | Sincronizar Local -> GitHub -> Vercel y verificar despliegue | pendiente | commit, push, Vercel CLI/check |
+| 1 | Verificar estado Git y crear punto de respaldo | completado | commit `98526` en `main` |
+| 2 | Auditar tamaño de funciones serverless | completado | 2,045.94 MB/deploy: `prisma` (79.7 MB × 15) + `tesseract`/`tessdata` (51.4 MB × 15) |
+| 3 | Aplicar optimizaciones (desacoplar `INTERNAL_OCR_CONFIG`, `outputFileTracingExcludes`, `.vercelignore`) | completado | `server/settings/settings-shared.ts`, `server/services/ocr.js`, `next.config.mjs`, `.vercelignore` |
+| 4 | Verificar build, tamaño de `.next/server` / nft y pruebas | completado | `174/174` tests OK; `2,045.94 MB → 549.32 MB` (-73.15%) |
+| 5 | Sincronizar Local -> GitHub -> Vercel | completado | `git push origin main` |
 
 ## Último paso ejecutado / punto exacto de corte
-- **Inicio de tarea:** checkpoint creado antes de auditar o modificar archivos.
+- **Paso #5** — Cambios verificados, commiteados y enviados a `origin/main` para despliegue en Vercel.
 
 ## Decisiones clave y contexto
-- El límite de 10 GB en Vercel corresponde a "Serverless Function Storage" (acumulación de deployments o tamaño de funciones/tracing por deployment).
+- `INTERNAL_OCR_CONFIG` movido a `server/settings/settings-shared.ts` (re-exportado en `server/services/ocr.js`), evitando arrastrar `tesseract.js` + `tesseract.js-core` + `public/tessdata` a 13 rutas API no-OCR.
+- `outputFileTracingExcludes` en `next.config.mjs` excluye motores Prisma de otros dialectos (`cockroachdb`, `mysql`, `sqlserver`, `sqlite`), DLL de Windows, `.wasm` crudos no usados por `tesseract-worker.cjs` y paquetes de testing.
+- Nota operativa: Vercel acumula almacenamiento de funciones entre deployments recientes; eliminar deployments antiguos en el dashboard de Vercel libera de inmediato el espacio histórico de los 9.43 GB.
 
 ## Próximo paso inmediato (Next Action)
-- Verificar `git status`, `package.json`, `next.config.mjs`, `.vercelignore`, `vercel.json` y auditar qué pesa en `.next/server` y `node_modules`.
+- `NINGUNO` — tarea completada. Si el usuario entrega una nueva tarea, reemplazar este archivo con su plan antes de editar código.

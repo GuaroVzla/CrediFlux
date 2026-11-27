@@ -1,0 +1,29 @@
+# Dependencias y artefactos locales
+node_modules
+.next
+.next-run
+out
+dist
+
+# Pruebas y cobertura
+**/*.test.*
+**/*.spec.*
+tests/
+e2e/
+playwright-report/
+test-results/
+playwright.config.*
+vitest.config.*
+
+# Datos locales y logs
+data/
+*.log
+.env
+.env*.local
+
+# Documentación y metadatos de agente
+AGENT_CHECKPOINT.md
+AGENTS.md
+.agents/
+.claude/
+.cursor/
