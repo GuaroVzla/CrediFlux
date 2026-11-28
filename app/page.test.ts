@@ -112,6 +112,14 @@ describe('M-009: page.jsx — invariantes de paginación y sesión', () => {
     expect(source).toContain('Nuevas solicitudes de financiamiento')
   })
 
+  it('expone el enlace único por usuario con botón Copiar y feedback', () => {
+    expect(source).toContain('Link de Solicitud y Pagos')
+    expect(source).toContain("fetch('/api/lead-link'")
+    expect(source).toContain('URL pública de solicitudes')
+    expect(source).toContain("'Copiado' : 'Copiar'")
+    expect(source).toContain('navigator.clipboard.writeText(url)')
+  })
+
   it('valida tokens de alto contraste en el header y KPIs del Tema Claro', () => {
     // Header brand contrast
     expect(source).toContain("themeDark ? 'text-white' : 'text-slate-900'")

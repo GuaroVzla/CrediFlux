@@ -34,6 +34,7 @@ vi.mock('@/modules/leads/service', async (importOriginal) => {
 })
 
 import { GET, POST, PATCH, dynamic } from './route'
+import { createLeadLinkToken } from '@/server/leads/link-token'
 
 const product = {
   id: 'prod_1',
@@ -112,6 +113,37 @@ describe('/api/lead-requests', () => {
     ])
   })
 
+  it('asocia la solicitud al dueño del enlace firmado', async () => {
+    const token = createLeadLinkToken('usr_2')
+    mocks.getPublicLeadCatalog.mockResolvedValue({ products: [product], ownerId: 'usr_2', mode: 'supabase' })
+
+    const res: any = await POST(new Request('http://localhost/api/lead-requests', {
+      method: 'POST',
+      body: JSON.stringify({ ...leadInput, ref: token }),
+      headers: { 'Content-Type': 'application/json' },
+    }))
+    expect(res.status).toBe(201)
+    expect(mocks.getPublicLeadCatalog).toHaveBeenCalledWith({ ownerId: 'usr_2' })
+    expect(mocks.insertPublicLead).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'usr_2', metadata: { source: 'public_link' } }),
+      { ownerId: 'usr_2' }
+    )
+  })
+
+  it('rechaza enlaces firmados inválidos antes de consultar el catálogo', async () => {
+    const badGet: any = await GET(new Request('http://localhost/api/lead-requests?ref=cf1.invalid.signature'))
+    expect(badGet.status).toBe(400)
+
+    const badPost: any = await POST(new Request('http://localhost/api/lead-requests', {
+      method: 'POST',
+      body: JSON.stringify({ ...leadInput, ref: 'not-a-token' }),
+      headers: { 'Content-Type': 'application/json' },
+    }))
+    expect(badPost.status).toBe(400)
+    expect(mocks.getPublicLeadCatalog).not.toHaveBeenCalled()
+    expect(mocks.insertPublicLead).not.toHaveBeenCalled()
+  })
+
   it('guarda una solicitud pendiente con el estimado calculado', async () => {
     const res: any = await POST(new Request('http://localhost/api/lead-requests', {
       method: 'POST',
@@ -129,7 +161,7 @@ describe('/api/lead-requests', () => {
       totalAmount: 1000,
       installmentAmount: 250,
       productId: 'prod_1',
-    }))
+    }), { ownerId: null })
   })
 
   it('guarda la cantidad solicitada de DINERO con el estimado multiplicado', async () => {
@@ -155,9 +187,9 @@ describe('/api/lead-requests', () => {
       productId: 'prod_cash',
       quantity: 3,
       principal: 1500,
-      totalAmount: 1700,
-      installmentAmount: 425,
-    }))
+      totalAmount: 2600,
+      installmentAmount: 650,
+    }), { ownerId: null })
   })
 
   it('rechaza una cantidad superior al stock disponible', async () => {

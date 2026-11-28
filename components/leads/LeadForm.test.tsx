@@ -26,7 +26,7 @@ const cashProducts = [
     stock: 5,
     isCash: true,
     plans: [
-      { cuotas: 2, rate: 10, total: 1100 },
+      { cuotas: 2, rate: 5, total: 1050 },
       { cuotas: 4, rate: 20, total: 1200 },
     ],
   },
@@ -73,8 +73,20 @@ describe('LeadForm', () => {
     fireEvent.change(screen.getByLabelText(/Cantidad de cuotas/), { target: { value: '4' } })
 
     expect(screen.getByText('$3,000.00')).toBeInTheDocument()
-    expect(screen.getByText('$3,600.00')).toBeInTheDocument()
-    expect(screen.getByText('$900.00')).toBeInTheDocument()
+    expect(screen.getByText('$600.00')).toBeInTheDocument()
+    expect(screen.getByText('$5,400.00')).toBeInTheDocument()
+    expect(screen.getByText('$1,350.00')).toBeInTheDocument()
+  })
+
+  it('muestra el desglose DINERO exacto: $1,000 al 5% en 2 cuotas', () => {
+    render(<LeadForm products={cashProducts} />)
+
+    expect(screen.getByText('Interés a pagar por cuota')).toBeInTheDocument()
+    expect(screen.getByText('Monto base de préstamo')).toBeInTheDocument()
+    expect(screen.getByText('Total a pagar (Capital + Intereses)')).toBeInTheDocument()
+    expect(screen.getByText('$50.00')).toBeInTheDocument()
+    expect(screen.getByText('$1,000.00')).toBeInTheDocument()
+    expect(screen.getByText('$1,100.00')).toBeInTheDocument()
   })
 
   it('no muestra el campo Cantidad para productos que no son DINERO', () => {
@@ -98,6 +110,20 @@ describe('LeadForm', () => {
 
     const body = JSON.parse((fetch as any).mock.calls[0][1].body)
     expect(body).toMatchObject({ productId: 'prod_cash', quantity: 2 })
+  })
+
+  it('envía el token del enlace cuando el formulario se abre desde un link único', async () => {
+    render(<LeadForm products={products} refToken="cf1.payload.signature" />)
+
+    fireEvent.change(screen.getByLabelText(/Nombre completo/), { target: { value: 'Ana Pérez' } })
+    fireEvent.change(screen.getByLabelText(/Cédula/), { target: { value: 'V-123' } })
+    fireEvent.change(screen.getByLabelText(/Teléfono/), { target: { value: '0412-123' } })
+    fireEvent.change(screen.getByLabelText(/Dirección/), { target: { value: 'Caracas' } })
+    fireEvent.click(screen.getByRole('button', { name: /Enviar solicitud/ }))
+
+    await waitFor(() => expect(fetch).toHaveBeenCalled())
+    const body = JSON.parse((fetch as any).mock.calls[0][1].body)
+    expect(body.ref).toBe('cf1.payload.signature')
   })
 
   it('envía la solicitud con los datos normalizados', async () => {

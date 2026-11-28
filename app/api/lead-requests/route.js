@@ -13,14 +13,32 @@ import {
   saveStateForRequest,
   validateLeadRequest,
 } from '@/modules/leads/service';
+import { LeadLinkError, requireLeadLinkOwner } from '@/server/leads/link-token';
 
 // El catálogo público y el envío no pueden prerenderizarse: leen el estado actual.
 export const dynamic = 'force-dynamic';
 
-/** Catálogo público: sólo productos con existencia y cuotas con tasa activa. */
-export async function GET() {
+function refFromRequest(request) {
   try {
-    const { products } = await getPublicLeadCatalog();
+    return new URL(request?.url || 'http://localhost').searchParams.get('ref');
+  } catch {
+    return null;
+  }
+}
+
+function publicErrorResponse(error, fallback) {
+  const invalidLink = error instanceof LeadLinkError;
+  return NextResponse.json(
+    { success: false, error: invalidLink ? error.message : fallback },
+    { status: invalidLink ? 400 : 500 }
+  );
+}
+
+/** Catálogo público: sólo productos con existencia y cuotas con tasa activa. */
+export async function GET(request) {
+  try {
+    const ownerId = requireLeadLinkOwner(refFromRequest(request));
+    const { products } = await getPublicLeadCatalog({ ownerId });
     return NextResponse.json({
       success: true,
       products: products.map((p) => ({
@@ -32,16 +50,13 @@ export async function GET() {
         plans: activePlans(p).map((plan) => ({
           cuotas: plan.cuotas,
           rate: plan.rate,
-          total: Number((Number(p.costPrice) * (1 + plan.rate / 100)).toFixed(2)),
+          total: Number((Number(p.costPrice) + Number(p.costPrice) * (plan.rate / 100) * (p.isCash ? plan.cuotas : 1)).toFixed(2)),
         })),
       })),
     });
   } catch (error) {
     console.error('Lead requests GET error:', error);
-    return NextResponse.json(
-      { success: false, error: 'No se pudo cargar el catálogo de financiamiento' },
-      { status: 500 }
-    );
+    return publicErrorResponse(error, 'No se pudo cargar el catálogo de financiamiento');
   }
 }
 
@@ -49,7 +64,9 @@ export async function GET() {
 export async function POST(request) {
   try {
     const body = await request.json();
-    const { products, ownerId } = await getPublicLeadCatalog();
+    const ref = body?.ref ?? refFromRequest(request);
+    const ownerId = requireLeadLinkOwner(ref);
+    const { products, ownerId: catalogOwnerId } = await getPublicLeadCatalog({ ownerId });
     const validated = validateLeadRequest(body, products);
     if (!validated.ok) {
       return NextResponse.json({ success: false, error: validated.error }, { status: 400 });
@@ -60,9 +77,9 @@ export async function POST(request) {
     const now = new Date().toISOString();
     const lead = {
       id: `lead_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`,
-      // Dueño del catálogo: en modo legado permite que el dashboard vea y
-      // resuelva la solicitud con el aislamiento multi-usuario habitual.
-      userId: ownerId || undefined,
+      // Dueño del enlace (token firmado). Sin token se usa el administrador
+      // legado para no romper el enlace público ya publicado.
+      userId: catalogOwnerId || undefined,
       name: value.name,
       dni: value.dni,
       phone: value.phone,
@@ -82,12 +99,12 @@ export async function POST(request) {
       decidedBy: null,
       clientId: null,
       loanId: null,
-      metadata: { source: 'public_form' },
+      metadata: { source: ref ? 'public_link' : 'public_form' },
       createdAt: now,
       updatedAt: now,
     };
 
-    await insertPublicLead(lead);
+    await insertPublicLead(lead, { ownerId });
     return NextResponse.json({
       success: true,
       message: 'Solicitud enviada. Un administrador la revisará y se pondrá en contacto contigo.',
@@ -95,10 +112,7 @@ export async function POST(request) {
     }, { status: 201 });
   } catch (error) {
     console.error('Lead requests POST error:', error);
-    return NextResponse.json(
-      { success: false, error: error?.message || 'No se pudo enviar la solicitud' },
-      { status: 500 }
-    );
+    return publicErrorResponse(error, error?.message || 'No se pudo enviar la solicitud');
   }
 }
 

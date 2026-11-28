@@ -26,6 +26,8 @@ export interface LeadEstimate {
   quantity: number;
   principal: number;
   interestRate: number;
+  /** Interés de un período. En DINERO se cobra una vez por cuota. */
+  interestPerInstallment: number;
   interestAmount: number;
   totalAmount: number;
   downPayment: number;
@@ -62,8 +64,9 @@ export function activePlans(product: LeadProductLike | null | undefined) {
 
 /**
  * Estimado mostrado al cliente y guardado con la solicitud.
- * Interés simple sobre precio × cantidad (misma regla que computeLoanPlan para
- * DINERO) y abono inicial restado del total a financiar.
+ * En DINERO la tasa es por período: interés por cuota = capital × tasa y el
+ * total de intereses se multiplica por las cuotas (misma regla del dashboard).
+ * En productos la tasa se aplica una sola vez. El abono se resta del total.
  */
 export function computeLeadEstimate(
   product: LeadProductLike,
@@ -84,12 +87,14 @@ export function computeLeadEstimate(
   if (down > principal) throw new Error('El abono inicial no puede superar el monto del producto');
 
   const interestRate = plan.rate;
-  const interestAmount = round2(principal * (interestRate / 100));
+  const interestPerInstallment = round2(principal * (interestRate / 100));
+  const interestAmount = round2(interestPerInstallment * (product.isCash ? count : 1));
   const totalAmount = round2(principal + interestAmount - down);
   return {
     quantity: qty,
     principal,
     interestRate,
+    interestPerInstallment,
     interestAmount,
     totalAmount,
     downPayment: down,

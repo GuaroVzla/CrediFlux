@@ -9,7 +9,8 @@ import {
   ArrowDownRight, Check, X, ChevronRight, ChevronDown, ChevronUp, PieChart,
   ShoppingBag, Building, ShieldCheck, Phone, MapPin, Award, UserPlus,
   Wallet, Ban,
-  HelpCircle, AlertCircle, Briefcase, Save, Coins, Landmark
+  HelpCircle, AlertCircle, Briefcase, Save, Coins, Landmark,
+  Link2, Copy
 } from 'lucide-react';
 import { getTrustLevelConfig, computeClientTrust } from '@/modules/trust/service.js';
 import useDebouncedValue from '@/hooks/useDebouncedValue.js';
@@ -255,6 +256,7 @@ export default function CrediFluxApp() {
   }, [productModal.open, productModal.data]);
   const [loanModal, setLoanModal] = useState({ open: false, data: null });
   const [loanSaving, setLoanSaving] = useState(false);
+  const [leadLinkModal, setLeadLinkModal] = useState({ open: false, url: '', loading: false, copied: false, error: '' });
   const [quickPayModal, setQuickPayModal] = useState({ open: false, loan: null });
   const [quickPayMode, setQuickPayMode] = useState('cuota');
   const [cashPaymentType, setCashPaymentType] = useState('capital');
@@ -511,6 +513,7 @@ export default function CrediFluxApp() {
       if (blacklistModal) { setBlacklistModal(false); return; }
       if (clientModal.open) { setClientModal({ open: false, data: null }); return; }
       if (loanModal.open) { setLoanModal({ open: false, data: null }); return; }
+      if (leadLinkModal.open) { setLeadLinkModal({ open: false, url: '', loading: false, copied: false, error: '' }); return; }
       if (quickPayModal.open) {
         setQuickPayModal({ open: false, loan: null });
         setQuickPayAmount('');
@@ -528,7 +531,7 @@ export default function CrediFluxApp() {
   }, [
     capitalModal.open, newUserModal, editUserModal.open, historyModal,
     deleteLoanModal.open, blacklistModal, clientModal.open, loanModal.open,
-    quickPayModal.open, productModal.open, patternModal, purgeModal.open,
+    leadLinkModal.open, quickPayModal.open, productModal.open, patternModal, purgeModal.open,
     viewHistoryClient, manualRecord.open
   ]);
 
@@ -990,6 +993,59 @@ export default function CrediFluxApp() {
       setTimeout(() => setShareCopied(false), 2500);
     } catch {
       notify('No se pudo copiar el enlace. Cópialo manualmente: /solicitar', 'error');
+    }
+  };
+
+  /** Enlace único del usuario autenticado para recibir solicitudes. */
+  const openLeadLinkModal = async () => {
+    if (isUserExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
+    setLeadLinkModal({ open: true, url: '', loading: true, copied: false, error: '' });
+    try {
+      const savedUser = localStorage.getItem('crediflux_user') || localStorage.getItem('ricardo_user');
+      const userId = savedUser ? JSON.parse(savedUser).id : '';
+      const res = await fetch('/api/lead-link', {
+        cache: 'no-store',
+        headers: { 'x-user-id': userId || currentUser?.id || '' }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success || !data.path) {
+        throw new Error(data.error || 'No se pudo generar tu enlace');
+      }
+      setLeadLinkModal({
+        open: true,
+        url: `${window.location.origin}${data.path}`,
+        loading: false,
+        copied: false,
+        error: ''
+      });
+    } catch (err) {
+      setLeadLinkModal(prev => ({
+        ...prev,
+        loading: false,
+        error: err?.message || 'No se pudo generar tu enlace'
+      }));
+    }
+  };
+
+  const copyLeadLink = async () => {
+    const url = leadLinkModal.url;
+    if (!url) return;
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        const input = document.createElement('textarea');
+        input.value = url;
+        document.body.appendChild(input);
+        input.select();
+        document.execCommand('copy');
+        document.body.removeChild(input);
+      }
+      setLeadLinkModal(prev => ({ ...prev, copied: true }));
+      notify('Enlace de solicitud copiado al portapapeles.');
+      setTimeout(() => setLeadLinkModal(prev => ({ ...prev, copied: false })), 2200);
+    } catch {
+      notify('No se pudo copiar el enlace. Cópialo manualmente desde el cuadro.', 'error');
     }
   };
 
@@ -3348,7 +3404,7 @@ export default function CrediFluxApp() {
                 </p>
               </div>
 
-              <div className="flex items-center gap-2 w-full sm:w-auto">
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                 <button type="button"
                   onClick={() => {
                     setHistorySearch('');
@@ -3385,6 +3441,15 @@ export default function CrediFluxApp() {
                 >
                   <Plus className="w-4 h-4" />
                   <span>Nuevo Financiamiento</span>
+                </button>
+                <button type="button"
+                  onClick={openLeadLinkModal}
+                  className={`flex-1 sm:flex-none px-4 py-2 rounded-xl border font-bold text-xs flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${themeDark
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20'
+                    : 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'}`}
+                >
+                  <Link2 className="w-4 h-4" />
+                  <span>Link de Solicitud y Pagos</span>
                 </button>
               </div>
             </div>
@@ -7491,6 +7556,52 @@ export default function CrediFluxApp() {
           />
         );
       })()}
+      {/* MODAL: LINK ÚNICO DE SOLICITUDES                               */}
+      {/* ============================================================== */}
+      {leadLinkModal.open && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Link de Solicitud y Pagos">
+          <div className={`w-full max-w-lg ${settingsModalCls} border rounded-2xl shadow-2xl`}>
+            <div className={`flex items-center justify-between gap-3 px-5 py-4 border-b ${settingsModalBorderCls}`}>
+              <div className="flex items-center gap-2">
+                <Link2 className="w-4 h-4 text-emerald-400" />
+                <h3 className="text-sm font-bold text-slate-200">Link de Solicitud y Pagos</h3>
+              </div>
+              <button type="button" aria-label="Cerrar" onClick={() => setLeadLinkModal({ open: false, url: '', loading: false, copied: false, error: '' })} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-4 p-5">
+              <p className={`text-xs leading-relaxed ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                Comparte este enlace con tus clientes. Las solicitudes enviadas desde aquí llegarán únicamente a tu panel.
+              </p>
+              {leadLinkModal.loading ? (
+                <div className={`rounded-xl border px-3 py-6 text-center text-xs ${themeDark ? 'border-slate-700 bg-slate-800/50 text-slate-400' : 'border-slate-200 bg-slate-50 text-slate-500'}`}>
+                  Generando tu enlace…
+                </div>
+              ) : leadLinkModal.error ? (
+                <p role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">{leadLinkModal.error}</p>
+              ) : (
+                <>
+                  <label className={`block text-[11px] font-semibold uppercase tracking-wide ${themeDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                    Tu enlace público
+                    <input
+                      readOnly
+                      aria-label="URL pública de solicitudes"
+                      value={leadLinkModal.url}
+                      onFocus={(e) => e.target.select()}
+                      className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-xs font-medium tabular-nums outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`}
+                    />
+                  </label>
+                  <button type="button" onClick={copyLeadLink} className={`w-full rounded-xl px-4 py-2.5 text-xs font-bold flex items-center justify-center gap-2 transition-colors ${leadLinkModal.copied ? 'bg-emerald-400 text-slate-950' : 'bg-emerald-500 hover:bg-emerald-600 text-slate-950'}`}>
+                    {leadLinkModal.copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                    {leadLinkModal.copied ? 'Copiado' : 'Copiar'}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
       {/* MODAL: ABONO RÁPIDO / PAGO DE CUOTA                            */}
       {/* ============================================================== */}
       {quickPayModal.open && quickPayModal.loan && (() => {

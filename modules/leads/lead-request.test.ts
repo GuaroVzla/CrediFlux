@@ -25,6 +25,7 @@ describe('solicitudes públicas de financiamiento', () => {
       quantity: 1,
       principal: 1000,
       interestRate: 20,
+      interestPerInstallment: 200,
       interestAmount: 200,
       totalAmount: 1000,
       downPayment: 200,
@@ -34,17 +35,33 @@ describe('solicitudes públicas de financiamiento', () => {
     })
   })
 
-  it('calcula el estimado de DINERO multiplicando precio por cantidad', () => {
+  it('calcula DINERO con tasa por período: interés por cuota y total multiplicado', () => {
+    expect(computeLeadEstimate({ ...product, isCash: true, costPrice: 1000, installmentRates: { '2': 5 } }, 2, 0)).toEqual({
+      quantity: 1,
+      principal: 1000,
+      interestRate: 5,
+      interestPerInstallment: 50,
+      interestAmount: 100,
+      totalAmount: 1100,
+      downPayment: 0,
+      financedAmount: 1100,
+      installmentCount: 2,
+      installmentAmount: 550,
+    })
+  })
+
+  it('multiplica precio por cantidad antes de aplicar la tasa por período', () => {
     expect(computeLeadEstimate({ ...product, isCash: true, costPrice: 500 }, 4, 100, 3)).toEqual({
       quantity: 3,
       principal: 1500,
       interestRate: 20,
-      interestAmount: 300,
-      totalAmount: 1700,
+      interestPerInstallment: 300,
+      interestAmount: 1200,
+      totalAmount: 2600,
       downPayment: 100,
-      financedAmount: 1700,
+      financedAmount: 2600,
       installmentCount: 4,
-      installmentAmount: 425,
+      installmentAmount: 650,
     })
   })
 

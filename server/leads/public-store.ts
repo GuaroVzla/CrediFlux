@@ -5,6 +5,7 @@ import { getSupabaseAdminClientOrNull } from '@/server/supabase/admin';
 import { getAppState, saveAppStateWithResult } from '@/server/persistence/persistence.js';
 import { getProductInstallmentPlans } from '@/modules/products/pricing';
 import type { LeadProductLike } from '@/modules/leads/lead-request';
+import { LeadLinkError } from '@/server/leads/link-token';
 
 type AnyRecord = Record<string, any>;
 
@@ -49,6 +50,18 @@ async function resolveSupabaseOwner(admin: any): Promise<string> {
   return String(owner.id);
 }
 
+/** Un enlace sólo puede apuntar a un perfil activo y existente. */
+async function resolveSupabaseOwnerById(admin: any, ownerId: string): Promise<string> {
+  const { data, error } = await (admin as any)
+    .from('profiles')
+    .select('id, is_active')
+    .eq('id', ownerId)
+    .maybeSingle();
+  if (error) throw new Error(`No se pudo validar el enlace de solicitud: ${error.message}`);
+  if (!data?.id || data.is_active === false) throw new LeadLinkError('El enlace de solicitud no es válido');
+  return String(data.id);
+}
+
 function mapProductRow(row: AnyRecord): LeadProductLike {
   return {
     id: row.id,
@@ -75,18 +88,34 @@ export type PublicCatalog = {
   mode: 'legacy' | 'supabase';
 };
 
-export async function getPublicLeadCatalog(): Promise<PublicCatalog> {
+/**
+ * `ownerId` viene del token firmado del enlace. Sin token se mantiene el
+ * comportamiento legado (catálogo del primer administrador activo).
+ */
+export async function getPublicLeadCatalog(options: { ownerId?: string | null } = {}): Promise<PublicCatalog> {
+  const requestedOwner = options.ownerId ? String(options.ownerId) : null;
+
   if (!isSupabaseConfigured()) {
     const state = await getAppState();
-    const products = Array.isArray(state.products) ? state.products : [];
-    const owner = (Array.isArray(state.users) ? state.users : [])
-      .find((u: AnyRecord) => u?.role === 'admin')?.id || 'usr_admin';
+    const users = Array.isArray(state.users) ? state.users : [];
+    let products = Array.isArray(state.products) ? state.products : [];
+    let owner = users.find((u: AnyRecord) => u?.role === 'admin')?.id || 'usr_admin';
+
+    if (requestedOwner) {
+      const tenant = users.find((u: AnyRecord) => String(u?.id) === requestedOwner);
+      if (!tenant || tenant.isActive === false) throw new LeadLinkError('El enlace de solicitud no es válido');
+      owner = requestedOwner;
+      products = products.filter((p: AnyRecord) => String(p?.userId) === requestedOwner);
+    }
+
     return { products: availableProducts(products), ownerId: String(owner), mode: 'legacy' };
   }
 
   const admin = getSupabaseAdminClientOrNull();
   if (!admin) throw new Error('Supabase admin no configurado para el formulario público');
-  const ownerId = await resolveSupabaseOwner(admin);
+  const ownerId = requestedOwner
+    ? await resolveSupabaseOwnerById(admin, requestedOwner)
+    : await resolveSupabaseOwner(admin);
   const { data, error } = await (admin as any)
     .from('products')
     .select('*')
@@ -130,7 +159,12 @@ export function leadRow(userId: string, lead: AnyRecord): AnyRecord {
   };
 }
 
-export async function insertPublicLead(lead: AnyRecord): Promise<AnyRecord> {
+export async function insertPublicLead(
+  lead: AnyRecord,
+  options: { ownerId?: string | null } = {},
+): Promise<AnyRecord> {
+  const explicitOwner = options.ownerId ? String(options.ownerId) : null;
+
   if (!isSupabaseConfigured()) {
     const state = await getAppState();
     if (!Array.isArray(state.leads)) state.leads = [];
@@ -142,7 +176,8 @@ export async function insertPublicLead(lead: AnyRecord): Promise<AnyRecord> {
 
   const admin = getSupabaseAdminClientOrNull();
   if (!admin) throw new Error('Supabase admin no configurado para el formulario público');
-  const ownerId = await resolveSupabaseOwner(admin);
+  const ownerId = explicitOwner
+    || (lead.userId ? String(lead.userId) : await resolveSupabaseOwner(admin));
   const { error } = await (admin as any).from('lead_requests').insert(leadRow(ownerId, lead));
   if (error) throw new Error(`No se pudo guardar la solicitud: ${error.message}`);
   return lead;
