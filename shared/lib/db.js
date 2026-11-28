@@ -536,8 +536,18 @@ export function computeLoanStatus(loan) {
   }
 
   const unpaidInstallments = loan.installments.filter(i => !i.paid);
-  if (unpaidInstallments.length === 0) {
+  // Rule 3: Para préstamos de dinero, el financiamiento solo se cierra cuando
+  // el capital pendiente también está saldado (no solo las cuotas de interés).
+  const remainingPrincipal = Number(loan.remainingPrincipal ?? loan.financedAmount ?? loan.principal ?? 0);
+  const cashLoanWithPendingCapital = loan.type === 'dinero' && remainingPrincipal > 0;
+  if (unpaidInstallments.length === 0 && !cashLoanWithPendingCapital) {
     return 'completado';
+  }
+
+  // Si no hay cuotas pendientes pero es un préstamo de dinero con capital restante,
+  // se mantiene 'al_dia' (el cliente pagó todos los intereses programados pero aún debe capital).
+  if (unpaidInstallments.length === 0 && cashLoanWithPendingCapital) {
+    return 'al_dia';
   }
 
   const now = new Date();

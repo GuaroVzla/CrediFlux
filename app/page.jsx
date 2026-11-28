@@ -3074,8 +3074,15 @@ export default function CrediFluxApp() {
           });
           const loanPaging = loanPagingController.slice(sortedLoans);
 
+          // Rule 4: Para préstamos de dinero, Total por Cobrar = capital pendiente (remainingPrincipal)
           const totalReceivable = activePortfolioLoans.reduce(
-            (sum, l) => sum + (Number(l.stats?.pendingAmount) || 0),
+            (sum, l) => {
+              if (l.type === 'dinero') {
+                const rp = Number(l.remainingPrincipal ?? l.financedAmount ?? l.principal ?? 0) || 0;
+                return sum + rp;
+              }
+              return sum + (Number(l.stats?.pendingAmount) || 0);
+            },
             0
           );
           const pendingProfit = activePortfolioLoans.reduce((sum, loan) => {
@@ -3444,8 +3451,9 @@ export default function CrediFluxApp() {
                         const isCashLoan = loan.type === 'dinero';
                         const cashBase = Number(loan.financedAmount ?? loan.principal ?? 0) || 0;
                         const cashRate = Number(loan.interestRate) || 0;
+                        // Rule 2: Para préstamos de dinero mostrar SOLO el interés total proyectado (sin capital)
                         const displayTotalAmount = isCashLoan
-                          ? Number((((cashBase * (cashRate / 100)) * totalCount) + cashBase).toFixed(2))
+                          ? Number(((cashBase * (cashRate / 100)) * totalCount).toFixed(2))
                           : (Number(loan.totalAmount) || 0);
                         const pendingAmount = isCashLoan && rawPendingAmount > 0
                           ? (Number(loan.remainingPrincipal ?? cashBase) || 0)
@@ -3482,7 +3490,7 @@ export default function CrediFluxApp() {
                               </td>
                               <td className="py-2.5 px-3 text-center whitespace-nowrap align-middle">
                                 <span className="font-bold text-emerald-400 tabular-nums">${displayTotalAmount.toFixed(2)}</span>
-                                <div className="text-xs text-slate-400">{loan.interestRate}% recargo</div>
+                                <div className="text-xs text-slate-400">{isCashLoan ? 'Interés total proyectado' : `${loan.interestRate}% recargo`}</div>
                               </td>
                               <td className="py-2.5 px-3 align-middle">
                                 <div className="mx-auto w-32">

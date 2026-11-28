@@ -190,18 +190,39 @@ export function buildLoansBody(db: any, user: any) {
       : loan.principal;
     const projectedProfit = Math.max(0, (loan.totalAmount + (loan.downPayment || 0)) - baseCost);
 
+    // Rule 1: Para préstamos de dinero, paidCount y progressPercent reflejan solo
+    // cuotas de interés pagadas (no pagos de capital). El progreso de cuotas avanza
+    // únicamente cuando se registran pagos de interés (cuotas marcadas como paid=true).
+    // Rule 4: pendingAmount para dinero = capital pendiente (remainingPrincipal).
+    let paidCount = progress.fullyPaidCount;
+    let coveredInstallments = progress.coveredInstallments;
+    let remainingEquivalent = progress.remainingEquivalent;
+    let progressPercent = progress.progressPercent;
+    let pendingAmount = progress.pendingAmount;
+
+    if (loan.type === 'dinero') {
+      // Rule 1: paidCount = número de cuotas de interés marcadas paid=true
+      paidCount = (loan.installments || []).filter((i: any) => i.paid).length;
+      coveredInstallments = paidCount;
+      remainingEquivalent = Math.max(0, totalInstallments - paidCount);
+      progressPercent = totalInstallments > 0 ? Math.min(100, Math.round((paidCount / totalInstallments) * 100)) : 0;
+      // Rule 4: pendingAmount = capital pendiente, no saldo de cuotas
+      const rp = Number(loan.remainingPrincipal ?? loan.financedAmount ?? loan.principal ?? 0);
+      pendingAmount = rp > 0 ? rp : progress.pendingAmount;
+    }
+
     return {
       ...loan,
       status,
       stats: {
         totalInstallments,
-        paidCount: progress.fullyPaidCount,
-        coveredInstallments: progress.coveredInstallments,
-        remainingEquivalent: progress.remainingEquivalent,
-        pendingCount: totalInstallments - progress.fullyPaidCount,
+        paidCount,
+        coveredInstallments,
+        remainingEquivalent,
+        pendingCount: totalInstallments - paidCount,
         paidAmount: progress.collectedAmount,
-        pendingAmount: progress.pendingAmount,
-        progressPercent: progress.progressPercent,
+        pendingAmount,
+        progressPercent,
         projectedProfit: Number(projectedProfit.toFixed(2))
       }
     };
