@@ -488,6 +488,11 @@ function mapLoan(row: AnyRecord, installments: any[]) {
     principal: num(row.principal),
     downPayment: num(row.down_payment),
     financedAmount: num(row.financed_amount),
+    // El capital pendiente de los financiamientos de dinero vive en metadata
+    // para no depender de una columna nueva en instalaciones existentes.
+    remainingPrincipal: row.metadata?.remainingPrincipal == null
+      ? num(row.financed_amount)
+      : num(row.metadata.remainingPrincipal),
     interestRate: num(row.interest_rate),
     totalAmount: num(row.total_amount),
     installmentCount: int(row.installment_count, installments.length),
@@ -938,9 +943,12 @@ function loanRow(userId: string, loan: AnyRecord, clientIds: Set<string>, produc
           productId: toUuid(item?.productId || item?.product_id),
           quantity: Math.max(1, int(item?.quantity, 1)),
         }))
-        : type === 'producto' && productId ? [{ productId, quantity: 1 }] : [],
+        : productId ? [{ productId, quantity: 1 }] : [],
       interestMode: loan.interestMode === 'fixed' ? 'fixed' : 'percent',
       interestAmount: num(loan.interestAmount, 0),
+      ...(type === 'dinero'
+        ? { remainingPrincipal: num(loan.remainingPrincipal, num(loan.financedAmount)) }
+        : {}),
     } as Json,
   };
 }

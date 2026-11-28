@@ -210,21 +210,52 @@ export function computeLoanPlan(input: LoanPlanInput): LoanPlanResult {
     }
   } else {
     principal = round2(Math.max(0, finiteNumber(input.manualPrincipal, 0)));
+    // El producto/concepto DINERO también es un ítem de catálogo: se conserva
+    // en el préstamo para poder descontar su stock. El monto sigue siendo el
+    // que el usuario capturó (`manualPrincipal`).
+    const cashItems = Array.isArray(input.items) ? input.items : [];
+    if (cashItems.length > 0) {
+      items = groupItems(cashItems);
+      productId = items[0].productId;
+      for (const item of items) {
+        const product = products.find((p) => String(p?.id) === item.productId);
+        if (!product) throw new Error('Uno de los productos ya no está en el catálogo');
+        const isCashProduct = Boolean(product.isCash)
+          || String(product.category || '').toLowerCase() === 'efectivo'
+          || /\befectivo\b/i.test(String(product.name || ''));
+        if (!isCashProduct) {
+          throw new Error('Un financiamiento de dinero requiere un producto de efectivo');
+        }
+      }
+    }
   }
 
   if (!(principal > 0)) throw new Error('Ingresa un monto base válido');
   if (downPayment > principal) throw new Error('El enganche no puede superar el monto base');
 
-  const interestAmount = round2(interestMode === 'fixed' ? fixedInterest : principal * (rate / 100));
+  // En dinero la tasa es un porcentaje por período aplicado al capital
+  // pendiente. El cronograma contiene SOLO cuotas de interés; el capital vive
+  // en `remainingPrincipal` y se amortiza con abonos a monto base.
+  const isCash = type === 'dinero';
+  const cashPeriodInterest = round2(principal * (rate / 100));
+  const interestAmount = round2(
+    isCash
+      ? (interestMode === 'fixed' ? fixedInterest : cashPeriodInterest * count)
+      : (interestMode === 'fixed' ? fixedInterest : principal * (rate / 100)),
+  );
   const equivalentRate = principal > 0 ? round2((interestAmount / principal) * 100) : 0;
   const totalAmount = round2(Math.max(0, principal + interestAmount - downPayment));
   const financedAmount = round2(Math.max(0, principal - downPayment));
+  const paidInterestAmount = round2(paid.reduce((sum, inst) => sum + finiteNumber(inst.amount), 0));
+  const effectivePaidAmount = isCash ? paidInterestAmount : paidAmount;
+
   // Integridad contable: el nuevo plan no puede dejar "en negativo" lo que el
-  // cliente ya pagó. Los pagos históricos nunca se reescriben.
-  if (totalAmount + 0.001 < paidAmount) {
-    throw new Error(`El nuevo total ($${totalAmount.toFixed(2)}) no puede ser menor al monto ya abonado ($${paidAmount.toFixed(2)})`);
+  // cliente ya pagó. En dinero se compara contra el interés ya pagado: los
+  // abonos a capital no reducen el interés pactado.
+  if ((isCash ? interestAmount : totalAmount) + 0.001 < effectivePaidAmount) {
+    throw new Error(`El nuevo total ($${(isCash ? interestAmount : totalAmount).toFixed(2)}) no puede ser menor al monto ya abonado ($${effectivePaidAmount.toFixed(2)})`);
   }
-  const remainingAmount = round2(Math.max(0, totalAmount - paidAmount));
+  const remainingAmount = round2(Math.max(0, (isCash ? interestAmount : totalAmount) - effectivePaidAmount));
 
   const installments: LoanInstallmentInput[] = paid.map((inst) => ({
     number: inst.number,
@@ -235,14 +266,22 @@ export function computeLoanPlan(input: LoanPlanInput): LoanPlanResult {
     receiptRef: inst.receiptRef || null,
   }));
 
-  const basePerInstallment = unpaidCount > 0 ? remainingAmount / unpaidCount : 0;
+  const basePerInstallment = unpaidCount > 0
+    ? (isCash ? round2(interestAmount / count) : remainingAmount / unpaidCount)
+    : 0;
 
   let assigned = 0;
   for (let index = 1; index <= unpaidCount; index++) {
     const number = lastPaidNumber + index;
     const isLast = index === unpaidCount;
-    const amount = isLast ? round2(remainingAmount - assigned) : round2(basePerInstallment);
-    if (amount <= 0) {
+    const amount = isCash
+      // Cada cuota de interés equivale al interés del período. La última
+      // absorbe el ajuste de centavos del total pactado.
+      ? (isLast
+        ? round2(Math.max(0, remainingAmount - assigned))
+        : round2(basePerInstallment))
+      : (isLast ? round2(remainingAmount - assigned) : round2(basePerInstallment));
+    if (amount <= 0 && !isCash) {
       throw new Error('El monto por cuota es mayor al saldo pendiente');
     }
     assigned = round2(assigned + amount);
@@ -256,6 +295,9 @@ export function computeLoanPlan(input: LoanPlanInput): LoanPlanResult {
     });
   }
 
+  // Regla de inventario: también se descuenta el producto DINERO cuando fue
+  // seleccionado al asignar el financiamiento. `calculateStockDeltas` compara
+  // contra los ítems previos, por lo que una edición no vuelve a descontar.
   const stockDeltas = calculateStockDeltas(
     Array.isArray(input.existingItems) ? groupItems(input.existingItems) : [],
     items,
@@ -267,10 +309,10 @@ export function computeLoanPlan(input: LoanPlanInput): LoanPlanResult {
     downPayment,
     financedAmount,
     interestAmount,
-    interestRate: equivalentRate,
+    interestRate: isCash ? rate : equivalentRate,
     interestMode,
     totalAmount,
-    paidAmount,
+    paidAmount: effectivePaidAmount,
     remainingAmount,
     installmentCount: count,
     installmentAmount: round2(unpaidCount > 0 ? basePerInstallment : 0),

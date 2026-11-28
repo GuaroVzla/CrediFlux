@@ -31,7 +31,7 @@ vi.mock('@/modules/loans/service', async (importOriginal) => {
   }
 })
 
-import { PATCH } from './route'
+import { PATCH, POST } from './route'
 
 const user = { id: 'usr_1', role: 'user' }
 
@@ -70,6 +70,78 @@ function patchRequest(body: unknown, id = 'ln_1') {
     body: JSON.stringify(body),
   })
 }
+
+function postRequest(body: unknown) {
+  return new Request('http://localhost/api/loans', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+describe('POST /api/loans — financiamiento de dinero', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('descuenta el stock del producto DINERO y registra el capital pendiente', async () => {
+    const db = makeDb()
+    db.products = [{ id: 'p1', userId: 'usr_1', name: 'DINERO', category: 'Efectivo', isCash: true, costPrice: 100, stock: 5 }] as any
+    mocks.getStateForRequest.mockResolvedValue(db)
+    mocks.checkWritePermission.mockReturnValue({ allowed: true, user })
+    mocks.getRequestUser.mockReturnValue(user)
+    mocks.saveStateForRequest.mockResolvedValue(true)
+
+    const res: any = await POST(postRequest({
+      clientId: 'cli_1',
+      type: 'dinero',
+      productId: 'p1',
+      items: [{ productId: 'p1', quantity: 3 }],
+      principal: 300,
+      downPayment: 0,
+      interestRate: 50,
+      installmentCount: 4,
+      frequency: 'mensual',
+      startDate: '2026-01-01',
+    }))
+    const body = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(body.success).toBe(true)
+    // El inventario de DINERO disminuye en la cantidad asignada.
+    expect(db.products[0].stock).toBe(2)
+    expect(body.loan.type).toBe('dinero')
+    expect(body.loan.productId).toBe('p1')
+    expect(body.loan.items).toEqual([{ productId: 'p1', quantity: 3 }])
+    expect(body.loan.remainingPrincipal).toBe(300)
+    expect(body.loan.installments.every((i: any) => i.amount === 150)).toBe(true)
+    // El estado modificado se persiste para que la tabla se actualice al recargar.
+    expect(mocks.saveStateForRequest).toHaveBeenCalledWith(expect.anything(), db)
+  })
+
+  it('rechaza el financiamiento de DINERO cuando el stock es insuficiente', async () => {
+    const db = makeDb()
+    db.products = [{ id: 'p1', userId: 'usr_1', name: 'DINERO', category: 'Efectivo', isCash: true, costPrice: 100, stock: 2 }] as any
+    mocks.getStateForRequest.mockResolvedValue(db)
+    mocks.checkWritePermission.mockReturnValue({ allowed: true, user })
+    mocks.getRequestUser.mockReturnValue(user)
+
+    const res: any = await POST(postRequest({
+      clientId: 'cli_1',
+      type: 'dinero',
+      items: [{ productId: 'p1', quantity: 3 }],
+      principal: 800,
+      downPayment: 0,
+      interestRate: 50,
+      installmentCount: 4,
+      frequency: 'mensual',
+      startDate: '2026-01-01',
+    }))
+
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toMatch(/Stock insuficiente/i)
+    expect(db.products[0].stock).toBe(2)
+    expect(mocks.saveStateForRequest).not.toHaveBeenCalled()
+  })
+})
 
 describe('PATCH /api/loans', () => {
   beforeEach(() => vi.clearAllMocks())

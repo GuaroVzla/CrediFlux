@@ -71,6 +71,14 @@ export async function POST(request) {
     const validCashType = isCashLoan && (cashPaymentType === 'interest_only' || cashPaymentType === 'capital')
       ? cashPaymentType
       : null;
+    // Snapshot para poder revertir el pago sin perder el capital ni las cuotas
+    // de interés que se hayan extendido al continuar pagando intereses.
+    const previousRemainingPrincipal = isCashLoan
+      ? Number(loan.remainingPrincipal ?? loan.financedAmount ?? loan.principal ?? 0)
+      : null;
+    const previousInstallmentCount = isCashLoan && Array.isArray(loan.installments)
+      ? loan.installments.length
+      : null;
 
     let calculation;
     try {
@@ -117,14 +125,20 @@ export async function POST(request) {
 
     const progress = computeLoanProgress({ ...loan, installments: calculation.installments });
     const paidNumbers = calculation.distribution.filter(d => d.settled).map(d => d.number);
-    const kind = mode === 'abono' ? 'abono' : 'cuota';
+    // En dinero todo movimiento se registra como abono (interés o capital),
+    // incluso si el formulario envió `mode=cuota` por defecto.
+    const kind = (isCashLoan && validCashType) || mode === 'abono' ? 'abono' : 'cuota';
     const receiptRef = `${kind === 'abono' ? 'ABONO' : 'CUOTA'}-${Math.floor(1000 + Math.random() * 9000)}`;
     const partialNote = calculation.partialInstallment
       ? ` • cuota #${calculation.partialInstallment.number} queda en $${calculation.partialInstallment.remaining.toFixed(2)}`
       : '';
-    const notes = kind === 'abono'
-      ? `${calculation.settled ? 'Liquidación' : 'Abono'} sobre ${paidNumbers.length} cuota(s)${partialNote}`
-      : `Pago de cuota #${paidNumbers[0]}`;
+    const notes = validCashType === 'capital'
+      ? `Abono a capital${calculation.newRemainingPrincipal != null ? ` • capital pendiente $${calculation.newRemainingPrincipal.toFixed(2)}` : ''}`
+      : validCashType === 'interest_only'
+        ? `Pago de intereses sobre ${paidNumbers.length || 1} cuota(s)${partialNote}`
+        : kind === 'abono'
+          ? `${calculation.settled ? 'Liquidación' : 'Abono'} sobre ${paidNumbers.length} cuota(s)${partialNote}`
+          : `Pago de cuota #${paidNumbers[0]}`;
 
     const newPayment = {
       id: 'pay_' + Date.now() + '_' + Math.floor(1000 + Math.random() * 9000),
@@ -154,6 +168,13 @@ export async function POST(request) {
         settledInstallments: calculation.settledInstallments,
         partialInstallment: calculation.partialInstallment,
         settled: calculation.settled,
+        ...(isCashLoan ? {
+          cashPaymentType: validCashType,
+          previousRemainingPrincipal,
+          previousInstallmentCount,
+          newRemainingPrincipal: calculation.newRemainingPrincipal ?? previousRemainingPrincipal,
+          recalculatedInterestTotal: calculation.recalculatedInterestTotal ?? null,
+        } : {}),
         ...progress,
       },
       createdAt: new Date().toISOString()
@@ -161,11 +182,15 @@ export async function POST(request) {
 
     try {
       const { result } = await applyLoanPayment({ request, db, loan, calculation, payment: newPayment });
-      const message = calculation.settled
-        ? `Financiamiento liquidado (${calculation.settledInstallments} cuota(s) cerrada(s))`
-        : kind === 'abono'
-          ? `Abono de $${result.appliedAmount.toFixed(2)} registrado. ${calculation.settledInstallments} cuota(s) liquidadas. Saldo: $${result.newBalance.toFixed(2)}`
-          : `Cuota #${paidNumbers[0]} pagada. Saldo: $${result.newBalance.toFixed(2)}`;
+      const message = validCashType === 'capital'
+        ? `Abono a capital de $${result.appliedAmount.toFixed(2)} registrado. Capital pendiente: $${Number(calculation.newRemainingPrincipal || 0).toFixed(2)}`
+        : validCashType === 'interest_only'
+          ? `Interés de $${result.appliedAmount.toFixed(2)} registrado. Interés pendiente: $${result.newBalance.toFixed(2)}`
+          : calculation.settled
+            ? `Financiamiento liquidado (${calculation.settledInstallments} cuota(s) cerrada(s))`
+            : kind === 'abono'
+              ? `Abono de $${result.appliedAmount.toFixed(2)} registrado. ${calculation.settledInstallments} cuota(s) liquidadas. Saldo: $${result.newBalance.toFixed(2)}`
+              : `Cuota #${paidNumbers[0]} pagada. Saldo: $${result.newBalance.toFixed(2)}`;
 
       return NextResponse.json({
         success: true,
@@ -232,13 +257,32 @@ export async function DELETE(request) {
           String(p.loanId) === String(payment.loanId) &&
           new Date(p.createdAt || 0) > new Date(payment.createdAt || 0)
         );
-        if (isLatest && Array.isArray(payment.metadata.previousInstallments)) {
-          const before = new Map(payment.metadata.previousInstallments.map(i => [Number(i.number), Number(i.amount)]));
-          loan.installments = loan.installments.map(inst => before.has(Number(inst.number))
-            ? { ...inst, amount: before.get(Number(inst.number)), paid: false, paidDate: null, receiptRef: null }
-            : inst);
-          if (Number.isFinite(Number(payment.metadata.previousInstallmentAmount))) {
-            loan.installmentAmount = Number(payment.metadata.previousInstallmentAmount);
+        if (isLatest) {
+          // Restaurar capital y recortar cuotas de interés extendidas por pagos
+          // continuados en financiamientos de dinero.
+          const previousPrincipal = payment.metadata?.previousRemainingPrincipal;
+          if (previousPrincipal != null && Number.isFinite(Number(previousPrincipal))) {
+            loan.remainingPrincipal = Number(previousPrincipal);
+            loan.metadata = {
+              ...(loan.metadata && typeof loan.metadata === 'object' ? loan.metadata : {}),
+              remainingPrincipal: Number(previousPrincipal),
+            };
+          }
+          const previousCount = Number(payment.metadata?.previousInstallmentCount);
+          if (Number.isFinite(previousCount) && previousCount >= 0
+            && Array.isArray(loan.installments) && loan.installments.length > previousCount) {
+            loan.installments = loan.installments.slice(0, previousCount);
+            loan.installmentCount = Math.max(1, previousCount);
+          }
+
+          if (Array.isArray(payment.metadata.previousInstallments)) {
+            const before = new Map(payment.metadata.previousInstallments.map(i => [Number(i.number), Number(i.amount)]));
+            loan.installments = loan.installments.map(inst => before.has(Number(inst.number))
+              ? { ...inst, amount: before.get(Number(inst.number)), paid: false, paidDate: null, receiptRef: null }
+              : inst);
+            if (Number.isFinite(Number(payment.metadata.previousInstallmentAmount))) {
+              loan.installmentAmount = Number(payment.metadata.previousInstallmentAmount);
+            }
           }
         }
         loan.status = computeLoanStatus(loan);

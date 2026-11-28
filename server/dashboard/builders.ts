@@ -99,11 +99,19 @@ export function buildClientsBody(db: any, user: any) {
     let totalInstallmentsCount = 0;
 
     clientLoans.forEach(loan => {
+      // En dinero la deuda activa es el capital pendiente; las cuotas del
+      // cronograma son intereses y no representan el capital.
+      const isCash = loan.type === 'dinero';
+      const remainingPrincipal = Math.max(0, Number(
+        loan.remainingPrincipal ?? loan.financedAmount ?? loan.principal ?? 0
+      ));
+      let cashOverdue = false;
+
       (loan.installments || []).forEach((inst: any) => {
         totalInstallmentsCount++;
         if (inst.paid) {
           paidInstallmentsCount++;
-        } else {
+        } else if (!isCash) {
           activeDebt += inst.amount;
           const now = new Date();
           now.setHours(0, 0, 0, 0);
@@ -112,8 +120,19 @@ export function buildClientsBody(db: any, user: any) {
           if (dueDate < now) {
             overdueDebt += inst.amount;
           }
+        } else {
+          const now = new Date();
+          now.setHours(0, 0, 0, 0);
+          const dueDate = new Date(inst.dueDate);
+          dueDate.setHours(0, 0, 0, 0);
+          if (dueDate < now) cashOverdue = true;
         }
       });
+
+      if (isCash) {
+        activeDebt += remainingPrincipal;
+        if (cashOverdue) overdueDebt += remainingPrincipal;
+      }
     });
 
     return {
@@ -199,16 +218,22 @@ export function buildLoansBody(db: any, user: any) {
     let remainingEquivalent = progress.remainingEquivalent;
     let progressPercent = progress.progressPercent;
     let pendingAmount = progress.pendingAmount;
+    let paidAmount = progress.collectedAmount;
 
     if (loan.type === 'dinero') {
       // Rule 1: paidCount = número de cuotas de interés marcadas paid=true
-      paidCount = (loan.installments || []).filter((i: any) => i.paid).length;
+      const cashInstallments = loan.installments || [];
+      paidCount = cashInstallments.filter((i: any) => i.paid).length;
       coveredInstallments = paidCount;
       remainingEquivalent = Math.max(0, totalInstallments - paidCount);
       progressPercent = totalInstallments > 0 ? Math.min(100, Math.round((paidCount / totalInstallments) * 100)) : 0;
-      // Rule 4: pendingAmount = capital pendiente, no saldo de cuotas
-      const rp = Number(loan.remainingPrincipal ?? loan.financedAmount ?? loan.principal ?? 0);
-      pendingAmount = rp > 0 ? rp : progress.pendingAmount;
+      // Rule 4: pendingAmount = capital pendiente, nunca el saldo de intereses.
+      pendingAmount = Math.max(0, Number(loan.remainingPrincipal ?? loan.financedAmount ?? loan.principal ?? 0));
+      // La ganancia cobrada en dinero son los intereses efectivamente pagados.
+      paidAmount = Number(cashInstallments
+        .filter((i: any) => i.paid)
+        .reduce((sum: number, i: any) => sum + (Number(i.amount) || 0), 0)
+        .toFixed(2));
     }
 
     return {
@@ -220,7 +245,7 @@ export function buildLoansBody(db: any, user: any) {
         coveredInstallments,
         remainingEquivalent,
         pendingCount: totalInstallments - paidCount,
-        paidAmount: progress.collectedAmount,
+        paidAmount,
         pendingAmount,
         progressPercent,
         projectedProfit: Number(projectedProfit.toFixed(2))
@@ -424,11 +449,11 @@ export function buildSettingsBody(db: any, resolvedPatternUrls: string[] = []) {
     safeSettings.ocrKeysMasked = globalOcr
       ? globalOcr.maskedKeys
       : {
-          openai: maskKey(legacyOcrKeys?.openai),
-          gemini: maskKey(legacyOcrKeys?.gemini),
-          ocrspace: maskKey(legacyOcrKeys?.ocrspace),
-          tesseract: ''
-        };
+        openai: maskKey(legacyOcrKeys?.openai),
+        gemini: maskKey(legacyOcrKeys?.gemini),
+        ocrspace: maskKey(legacyOcrKeys?.ocrspace),
+        tesseract: ''
+      };
     safeSettings.monthlyCapitals = currentUser?.monthlyCapitals || {};
 
     const allUsers = (db.users || []).map((u: any, i: number) => {

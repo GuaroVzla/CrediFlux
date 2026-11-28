@@ -36,6 +36,11 @@ import {
 } from '@/modules/loans/abono';
 import { computeInstallmentPayment } from '@/modules/loans/installment';
 import { computeLoanProgress } from '@/modules/loans/progress';
+import {
+  loanFinancedUsd,
+  paymentRealizedProfitUsd,
+  paymentRecoveredCapitalUsd,
+} from '@/modules/payments/profit';
 
 const PATTERN_FALLBACK_IMAGE = '/uploads/sample-voucher.svg';
 
@@ -1666,7 +1671,8 @@ export default function CrediFluxApp() {
       notify('Ingresa un monto mayor que cero', 'error');
       return;
     }
-    if (quickPayMode === 'cuota' && !quickPayInstallment) {
+    const isCashPayment = quickPayModal.loan?.type === 'dinero';
+    if (!isCashPayment && quickPayMode === 'cuota' && !quickPayInstallment) {
       notify('Selecciona la cuota a pagar', 'error');
       return;
     }
@@ -1680,10 +1686,12 @@ export default function CrediFluxApp() {
           'x-user-id': currentUser.id
         },
         body: JSON.stringify({
-          mode: quickPayMode,
-          cashPaymentType: quickPayModal.loan?.type === 'dinero' ? cashPaymentType : undefined,
+          // En dinero siempre es abono (interés o capital); nunca exige una
+          // cuota seleccionada, aunque el cronograma esté agotado.
+          mode: isCashPayment ? 'abono' : quickPayMode,
+          cashPaymentType: isCashPayment ? cashPaymentType : undefined,
           loanId: quickPayModal.loan.id,
-          installmentNumber: quickPayMode === 'cuota' ? quickPayInstallment : undefined,
+          installmentNumber: !isCashPayment && quickPayMode === 'cuota' ? quickPayInstallment : undefined,
           amount,
           bcvRate: dolarRates?.oficial || undefined
         })
@@ -2180,25 +2188,13 @@ export default function CrediFluxApp() {
 
           // Colocaciones: salidas recuperables que no forman parte del gasto operativo.
           // El efectivo realmente entregado al cliente es `financedAmount` (base menos
-          // enganche/initial). `principal` es el precio/base del producto y, si hay
-          // enganche, sobreestima la colocación. Para registros legacy sin
-          // `financedAmount` se deriva de `principal - downPayment`.
-          const loanDisbursedUsd = (loan) => {
-            if (!loan) return 0;
-            const financedRaw = loan.financedAmount;
-            if (financedRaw !== null && financedRaw !== undefined && Number.isFinite(Number(financedRaw))) {
-              return Math.max(0, Number(financedRaw));
-            }
-            const principal = Number(loan.principal);
-            const downPayment = Number(loan.downPayment) || 0;
-            return Number.isFinite(principal) ? Math.max(0, principal - downPayment) : 0;
-          };
+          // enganche/initial); ver `loanFinancedUsd`.
           // Capital real de patrimonio: misma fuente que el KPI "Capital invertido neto".
           // No se usa ecommerceData.summary.assignedCapital porque históricamente tenía
           // un default de $5.000 que no corresponde a ningún aporte registrado.
           const colocacionCapitalEcomUsd = Number(capitalSummary.netCapital) || 0;
           const colocacionPrestamosUsd = filteredLoansMoney
-            .reduce((sum, l) => sum + loanDisbursedUsd(l), 0);
+            .reduce((sum, l) => sum + loanFinancedUsd(l), 0);
 
           // --- Entradas / Ingresos (Bs) ---
           const ingresoPagosFinBs = filteredPayments.reduce((sum, p) => {
@@ -2218,30 +2214,28 @@ export default function CrediFluxApp() {
 
           // El capital devuelto por los préstamos en efectivo no es ingreso nuevo:
           // es la recuperación del efectivo prestado. Se descuenta del flujo del
-          // período para no inflarlo, usando la misma proporción capital/total
-          // que ya se aplica para aislar la ganancia financiera.
+          // período para no inflarlo; los pagos históricos sin tipo usan la
+          // proporción capital/total y los abonos a capital descuentan su monto.
           const recoveredCapitalByLoan = {};
           filteredPayments.forEach((p) => {
             const loan = loansById[p.loanId];
             if (!loan || loan.type !== 'dinero') return;
-            const total = Number(loan.totalAmount) || 0;
-            const disbursed = loanDisbursedUsd(loan);
-            if (total <= 0 || disbursed <= 0) return;
-            const capitalPart = (Number(p.amount) || 0) * (disbursed / total);
+            const disbursed = loanFinancedUsd(loan);
+            if (disbursed <= 0) return;
+            const capitalPart = paymentRecoveredCapitalUsd(loan, p);
+            if (capitalPart <= 0) return;
             const previous = recoveredCapitalByLoan[loan.id] || 0;
             recoveredCapitalByLoan[loan.id] = Math.min(disbursed, previous + capitalPart);
           });
           const capitalPrestamosRecuperadoUsd = Object.values(recoveredCapitalByLoan)
             .reduce((sum, value) => sum + value, 0);
 
-          const gananciaFinUsd = filteredPayments.reduce((sum, p) => {
-            const loan = loansById[p.loanId];
-            if (!loan) return sum;
-            const total = Number(loan.totalAmount) || 0;
-            const projected = Number(loan.stats?.projectedProfit) || 0;
-            if (total <= 0 || projected <= 0) return sum;
-            return sum + (Number(p.amount) || 0) * (projected / total);
-          }, 0);
+          // En dinero, cada pago de intereses es ganancia completa; los abonos
+          // a capital no generan ganancia (sólo recuperan el efectivo prestado).
+          const gananciaFinUsd = filteredPayments.reduce(
+            (sum, p) => sum + paymentRealizedProfitUsd(loansById[p.loanId], p),
+            0
+          );
           const gananciaFinBs = toBs(gananciaFinUsd);
           const ecomVentasUsdPeriodo = filteredEcomTxs.filter(t => t.type === 'venta').reduce((s, t) => s + (Number(t.amountUSD) || 0), 0);
           const ecomVentasBsPeriodo = filteredEcomTxs.filter(t => t.type === 'venta').reduce((s, t) => s + (Number(t.amountBs) || 0), 0);
@@ -3127,15 +3121,10 @@ export default function CrediFluxApp() {
             const bs = p.amountBs != null ? Number(p.amountBs) : (rate > 0 ? usd * rate : 0);
             return sum + (Number.isFinite(bs) ? bs : 0);
           }, 0);
-          const statsNetProfit = filteredPayments.reduce((sum, p) => {
-            const loan = loansById[p.loanId];
-            if (!loan) return sum;
-            const total = Number(loan.totalAmount) || 0;
-            const projected = Number(loan.stats?.projectedProfit) || 0;
-            if (total <= 0 || projected <= 0) return sum;
-            const usd = Number(p.amount) || 0;
-            return sum + usd * (projected / total);
-          }, 0);
+          const statsNetProfit = filteredPayments.reduce(
+            (sum, p) => sum + paymentRealizedProfitUsd(loansById[p.loanId], p),
+            0
+          );
 
           const sortIcon = (field) => (
             <ChevronDown
@@ -3451,16 +3440,42 @@ export default function CrediFluxApp() {
                         const isCashLoan = loan.type === 'dinero';
                         const cashBase = Number(loan.financedAmount ?? loan.principal ?? 0) || 0;
                         const cashRate = Number(loan.interestRate) || 0;
-                        // Rule 2: Para préstamos de dinero mostrar SOLO el interés total proyectado (sin capital)
+                        // Regla 4: la cuota de interés se recalcula sobre el
+                        // capital restante tras cada abono a monto base.
+                        const cashPrincipalPending = Number(loan.remainingPrincipal ?? cashBase) || 0;
                         const displayTotalAmount = isCashLoan
-                          ? Number(((cashBase * (cashRate / 100)) * totalCount).toFixed(2))
+                          ? Number((cashPrincipalPending * (cashRate / 100)).toFixed(2))
                           : (Number(loan.totalAmount) || 0);
-                        const pendingAmount = isCashLoan && rawPendingAmount > 0
-                          ? (Number(loan.remainingPrincipal ?? cashBase) || 0)
+                        const pendingAmount = isCashLoan
+                          ? cashPrincipalPending
                           : rawPendingAmount;
                         const coveredRaw = Number(loan.stats?.coveredInstallments ?? paidCount) || 0;
                         const remainingRaw = Number(loan.stats?.remainingEquivalent ?? (totalCount - paidCount)) || 0;
                         const fmtCuotas = (n) => Number.isInteger(n) ? String(n) : n.toFixed(1);
+
+                        // Los abonos a monto base de DINERO no cierran ninguna
+                        // cuota de interés: viven como pagos con metadata
+                        // `cashPaymentType: 'capital'`. Los incorporamos al
+                        // desglose para que el capital abonado sea visible.
+                        const cashCapitalPayments = isCashLoan
+                          ? (payments || []).filter(p =>
+                              String(p?.loanId) === String(loan.id)
+                              && p?.metadata?.cashPaymentType === 'capital')
+                          : [];
+                        const cashCapitalAbonado = isCashLoan
+                          ? (payments || [])
+                              .filter(p => String(p?.loanId) === String(loan.id))
+                              .reduce((sum, p) => sum + paymentRecoveredCapitalUsd(loan, p), 0)
+                          : 0;
+                        const fmtFechaAbono = (value) => {
+                          if (!value) return '—';
+                          const match = String(value).match(/^(\d{4})-(\d{2})-(\d{2})/);
+                          if (match) return `${match[3]}/${match[2]}/${match[1]}`;
+                          const parsed = new Date(value);
+                          return Number.isNaN(parsed.getTime())
+                            ? '—'
+                            : parsed.toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+                        };
 
                         return (
                           <React.Fragment key={loan.id}>
@@ -3489,8 +3504,15 @@ export default function CrediFluxApp() {
                                 <span className="font-semibold text-slate-200 tabular-nums">${(Number(loan.financedAmount) || 0).toFixed(2)}</span>
                               </td>
                               <td className="py-2.5 px-3 text-center whitespace-nowrap align-middle">
-                                <span className="font-bold text-emerald-400 tabular-nums">${displayTotalAmount.toFixed(2)}</span>
-                                <div className="text-xs text-slate-400">{isCashLoan ? 'Interés total proyectado' : `${loan.interestRate}% recargo`}</div>
+                                <span className="font-bold text-emerald-400 tabular-nums">
+                                  ${displayTotalAmount.toFixed(2)}
+                                  {isCashLoan && (
+                                    <span className="ml-1 text-xs font-semibold text-teal-300">({cashRate}%)</span>
+                                  )}
+                                </span>
+                                {!isCashLoan && (
+                                  <div className="text-xs text-slate-400">{loan.interestRate}% recargo</div>
+                                )}
                               </td>
                               <td className="py-2.5 px-3 align-middle">
                                 <div className="mx-auto w-32">
@@ -3514,7 +3536,9 @@ export default function CrediFluxApp() {
                                   ${pendingAmount.toFixed(2)}
                                 </span>
                                 <div className="text-xs text-slate-400">
-                                  {pendingAmount > 0 ? `${fmtCuotas(remainingRaw)} cuota(s) restantes` : 'Cancelado'}
+                                  {pendingAmount > 0
+                                    ? (isCashLoan ? 'Capital por cobrar' : `${fmtCuotas(remainingRaw)} cuota(s) restantes`)
+                                    : 'Cancelado'}
                                 </div>
                               </td>
                               <td className="py-2.5 px-3 text-center align-middle">
@@ -3596,10 +3620,12 @@ export default function CrediFluxApp() {
                                 <td colSpan={9} className={`px-4 py-4 ${themeDark ? 'bg-slate-950/40' : 'bg-slate-50'}`}>
                                   <div className="flex items-center justify-between gap-3 mb-3">
                                     <h5 className="text-xs font-bold uppercase tracking-wide text-slate-400">
-                                      Cronograma Detallado de Cuotas
+                                      {isCashLoan ? 'Cronograma de pagos realizados (intereses y capital)' : 'Cronograma Detallado de Cuotas'}
                                     </h5>
                                     <span className="text-xs text-slate-400">
-                                      {fmtCuotas(coveredRaw)} de {totalCount} cuotas cubiertas • Saldo ${pendingAmount.toFixed(2)}
+                                      {isCashLoan
+                                        ? `Capital abonado $${cashCapitalAbonado.toFixed(2)} • Capital por cobrar $${pendingAmount.toFixed(2)}`
+                                        : `${fmtCuotas(coveredRaw)} de ${totalCount} cuotas cubiertas • Saldo $${pendingAmount.toFixed(2)}`}
                                     </span>
                                   </div>
                                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5">
@@ -3629,6 +3655,34 @@ export default function CrediFluxApp() {
                                       </div>
                                     ))}
                                   </div>
+
+                                  {isCashLoan && cashCapitalPayments.length > 0 && (
+                                    <div className="mt-4 pt-3 border-t border-slate-700/50">
+                                      <h6 className="text-xs font-bold uppercase tracking-wide text-teal-400 mb-2">
+                                        Abonos al monto base (capital)
+                                      </h6>
+                                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                                        {cashCapitalPayments.map(p => (
+                                          <div
+                                            key={p.id}
+                                            className="p-3 rounded-2xl border border-teal-500/30 bg-teal-950/20 text-teal-300 text-xs flex flex-col justify-between"
+                                          >
+                                            <div className="flex items-center justify-between mb-1.5">
+                                              <span className="font-bold">Abono a capital</span>
+                                              <Wallet className="w-3.5 h-3.5 text-teal-400" />
+                                            </div>
+                                            <div className="font-extrabold text-sm">${(Number(p.amount) || 0).toFixed(2)}</div>
+                                            <div className="text-xs text-slate-400 mt-1">
+                                              Pagado: {fmtFechaAbono(p.date || p.createdAt)}
+                                            </div>
+                                            <div className="text-xs text-teal-300 mt-1 truncate" title={`Ref: ${p.reference || ''}`}>
+                                              Capital pendiente: ${(Number(p.metadata?.newRemainingPrincipal) || 0).toFixed(2)}
+                                            </div>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  )}
                                 </td>
                               </tr>
                             )}
@@ -6473,9 +6527,13 @@ export default function CrediFluxApp() {
             const rate = Number(p.bcvRate) || fallbackBcv;
             const bs = p.amountBs != null ? Number(p.amountBs) : (rate > 0 ? usd * rate : 0);
             const dateObj = parseDateOnly(p.date) || parseDateOnly(p.createdAt);
-            const cuotaLabel = p.installmentNumber === 'total' || p.installmentNumber === 'all'
-              ? 'Pago total'
-              : (p.installmentNumber != null ? `Cuota #${p.installmentNumber}` : 'Abono');
+            const cuotaLabel = p.metadata?.cashPaymentType === 'capital'
+              ? 'Abono a capital'
+              : p.metadata?.cashPaymentType === 'interest_only'
+                ? 'Pago de intereses'
+                : p.installmentNumber === 'total' || p.installmentNumber === 'all'
+                  ? 'Pago total'
+                  : (p.installmentNumber != null ? `Cuota #${p.installmentNumber}` : 'Abono');
             return { payment: p, loan, dateObj, usd, bs, rate, cuotaLabel };
           })
           .sort((a, b) => {
@@ -7108,7 +7166,13 @@ export default function CrediFluxApp() {
         const rate = Number(draft.interestRate) || 0;
         const interestMode = draft.interestMode === 'fixed' ? 'fixed' : 'percent';
         const fixedInterest = Number(draft.interestAmount) || 0;
-        const interesMonto = interestMode === 'fixed' ? fixedInterest : base * (rate / 100);
+        const installmentCountNum = parseInt(draft.installmentCount, 10) || 1;
+        const isCashDraft = draft.type === 'dinero';
+        // En dinero la tasa es un porcentaje por período: el interés proyectado
+        // total es capital × tasa × número de cuotas (sin incluir el capital).
+        const interesMonto = interestMode === 'fixed'
+          ? fixedInterest
+          : base * (rate / 100) * (isCashDraft ? installmentCountNum : 1);
         const totalAPagar = Math.max(0, base + interesMonto - down);
         const paidCount = (draft.installments || []).filter(i => i.paid).length;
         // Los abonos confirmados son inmutables y se leen de `payments`.
@@ -7118,7 +7182,6 @@ export default function CrediFluxApp() {
               .reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
           : 0;
         const remainingAmount = Math.max(0, totalAPagar - paidAmount);
-        const installmentCountNum = parseInt(draft.installmentCount, 10) || 1;
         const remainingInstallments = Math.max(0, installmentCountNum - paidCount);
         const perInstallment = remainingInstallments > 0 ? remainingAmount / remainingInstallments : 0;
         const totalBelowPaid = isEdit && totalAPagar + 0.01 < paidAmount;
@@ -7149,10 +7212,10 @@ export default function CrediFluxApp() {
                 const payload = isEdit ? condiciones : {
                   clientId: draft.clientId,
                   type: draft.type,
-                  productId: draft.type === 'producto' ? (productItems[0]?.productId || null) : null,
-                  items: draft.type === 'producto'
-                    ? productItems.map(item => ({ productId: item.productId, quantity: Number(item.quantity) || 1 }))
-                    : [],
+                  // El producto DINERO también se envía: es un ítem de catálogo
+                  // cuyo stock se descuenta al registrar el financiamiento.
+                  productId: productItems[0]?.productId || null,
+                  items: productItems.map(item => ({ productId: item.productId, quantity: Number(item.quantity) || 1 })),
                   principal: Number(base) || 0,
                   downPayment: down,
                   notes: draft.notes || '',
@@ -7456,6 +7519,19 @@ export default function CrediFluxApp() {
                           ${(preview?.recalculatedInterestTotal ?? periodInterest).toFixed(2)}
                         </span>
                       </div>
+                      {cashPaymentType === 'interest_only' && (
+                        <div className="flex items-center justify-between text-slate-300">
+                          <span>Interés pendiente del cronograma</span>
+                          <span className="font-semibold tabular-nums text-amber-300">
+                            ${(preview?.newBalance ?? 0).toFixed(2)}
+                          </span>
+                        </div>
+                      )}
+                      {remainingPrincipal > 0 && unpaidInstallments.length === 0 && (
+                        <p className="pt-1 text-[11px] text-teal-300">
+                          El cronograma de intereses está al día; el capital sigue pendiente y puedes registrar más intereses.
+                        </p>
+                      )}
                     </>
                   ) : (
                     <>
@@ -7507,7 +7583,11 @@ export default function CrediFluxApp() {
                     className="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed text-slate-950 font-bold inline-flex items-center gap-2"
                   >
                     {quickPaySaving && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-                    {quickPaySaving ? 'Registrando…' : quickPayMode === 'cuota' ? 'Confirmar Cuota' : 'Confirmar Abono'}
+                    {quickPaySaving
+                      ? 'Registrando…'
+                      : isCashLoan
+                        ? (cashPaymentType === 'capital' ? 'Confirmar Abono a Capital' : 'Confirmar Pago de Interés')
+                        : quickPayMode === 'cuota' ? 'Confirmar Cuota' : 'Confirmar Abono'}
                   </button>
                 </div>
               </form>

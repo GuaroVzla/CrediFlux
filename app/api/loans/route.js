@@ -113,7 +113,9 @@ export async function POST(request) {
     if (!canAccessRecord(user, client)) {
       return NextResponse.json({ success: false, error: 'No autorizado para usar este cliente' }, { status: 403 });
     }
-    if (cfg.type === 'producto') {
+    // El producto DINERO también se valida: forma parte del inventario y su
+    // stock se descuenta igual que el de cualquier otro ítem asignado.
+    if (cfg.items.length > 0) {
       const accessError = productAccessError(db, user, cfg.items);
       if (accessError) return NextResponse.json({ success: false, error: accessError }, { status: 403 });
     }
@@ -144,6 +146,9 @@ export async function POST(request) {
       principal: plan.principal,
       downPayment: plan.downPayment,
       financedAmount: plan.financedAmount,
+      // Regla de dinero: el capital pendiente se controla aparte del cronograma
+      // de intereses y sólo disminuye con abonos a monto base.
+      remainingPrincipal: cfg.type === 'dinero' ? plan.financedAmount : undefined,
       interestRate: plan.interestRate,
       interestMode: plan.interestMode,
       interestAmount: plan.interestAmount,

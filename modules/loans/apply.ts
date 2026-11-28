@@ -17,6 +17,10 @@ type AnyRecord = Record<string, any>;
  *   saldo, contador de cuotas y progreso). No reescribe el estado completo.
  * - Legado: mutación del estado JSON y una sola escritura.
  */
+function isCashCalculation(calculation: PaymentCalculation): boolean {
+  return typeof (calculation as any)?.newRemainingPrincipal === 'number';
+}
+
 export async function applyLoanPayment(params: {
   request: Request;
   db: AnyRecord;
@@ -26,7 +30,10 @@ export async function applyLoanPayment(params: {
 }): Promise<{ result: PaymentRpcResult; persisted: 'supabase' | 'legacy' }> {
   const { request, db, loan, calculation, payment } = params;
 
-  if (isSupabaseConfigured()) {
+  // Los pagos de dinero modifican capital, cronograma de interés y metadata de
+  // forma conjunta. La RPC genérica de abonos sólo entiende cuotas, por lo que
+  // se persiste el estado completo para no perder `remainingPrincipal`.
+  if (isSupabaseConfigured() && !isCashCalculation(calculation)) {
     const result = await registerLoanPaymentAtomic({ request, loan, calculation, payment });
     payment.id = result.paymentId;
     payment.amount = result.appliedAmount;
@@ -67,6 +74,20 @@ function syncLoan(
 ): void {
   loan.installments = calculation.installments;
   loan.installmentAmount = calculation.installmentAmount;
+  loan.installmentCount = Math.max(
+    Number(loan.installmentCount) || 0,
+    Array.isArray(calculation.installments) ? calculation.installments.length : 0,
+  );
+
+  if (isCashCalculation(calculation)) {
+    const remainingPrincipal = Math.max(0, Number((calculation as any).newRemainingPrincipal) || 0);
+    loan.remainingPrincipal = remainingPrincipal;
+    loan.metadata = {
+      ...(loan.metadata && typeof loan.metadata === 'object' ? loan.metadata : {}),
+      remainingPrincipal,
+    };
+  }
+
   loan.status = computeLoanStatus(loan);
 
   if (loan.status === 'completado') {
@@ -83,6 +104,8 @@ function syncLoan(
     coveredInstallments: result?.coveredInstallments ?? progress.coveredInstallments,
     remainingEquivalent: result?.remainingEquivalent ?? progress.remainingEquivalent,
     paidAmount: result?.collectedAmount ?? progress.collectedAmount,
-    pendingAmount: result?.pendingAmount ?? progress.pendingAmount,
+    pendingAmount: isCashCalculation(calculation)
+      ? Math.max(0, Number(loan.remainingPrincipal) || 0)
+      : (result?.pendingAmount ?? progress.pendingAmount),
   });
 }

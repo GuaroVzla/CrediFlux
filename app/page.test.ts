@@ -72,6 +72,31 @@ describe('M-009: page.jsx — invariantes de paginación y sesión', () => {
     expect(loanCreateModalSource).toContain('sm:grid-cols-2')
   })
 
+  it('envía el producto DINERO al registrar y oculta los productos sin stock', () => {
+    // El alta no excluye los ítems de dinero: su stock se descuenta igual que
+    // el de cualquier producto físico y la tabla se refresca después del POST.
+    expect(source).toContain('productId: productItems[0]?.productId || null')
+    expect(source).toContain('items: productItems.map(item => ({ productId: item.productId')
+    expect(source).toContain('const availableProducts = products.filter(p => (Number(p.stock) || 0) > 0)')
+    expect(source).toContain('fetchAllData();')
+  })
+
+  it('muestra los abonos a capital de DINERO en el cronograma de pagos realizados', () => {
+    // Los abonos a monto base no cierran cuotas de interés: se leen de
+    // `payments` con metadata.cashPaymentType === 'capital' y se despliegan
+    // como filas propias dentro del cronograma expandido del financiamiento.
+    expect(source).toContain("p?.metadata?.cashPaymentType === 'capital'")
+    expect(source).toContain('const cashCapitalPayments = isCashLoan')
+    expect(source).toContain('paymentRecoveredCapitalUsd(loan, p)')
+    expect(source).toContain('Capital abonado $${cashCapitalAbonado.toFixed(2)}')
+    expect(source).toContain('Abonos al monto base (capital)')
+    expect(source).toContain('Capital pendiente: ${(Number(p.metadata?.newRemainingPrincipal) || 0).toFixed(2)}')
+    expect(source).toContain("isCashLoan ? 'Cronograma de pagos realizados (intereses y capital)'")
+    // El historial global distingue el abono a capital del pago de intereses.
+    expect(source).toContain("? 'Abono a capital'")
+    expect(source).toContain("? 'Pago de intereses'")
+  })
+
   it('valida tokens de alto contraste en el header y KPIs del Tema Claro', () => {
     // Header brand contrast
     expect(source).toContain("themeDark ? 'text-white' : 'text-slate-900'")

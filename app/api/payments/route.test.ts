@@ -158,6 +158,57 @@ describe('POST /api/payments', () => {
     expect(body.loanStatus).toBe('completado')
     expect(body.message).toMatch(/liquidado/i)
   })
+
+  it('permite seguir pagando intereses en dinero aunque el cronograma esté agotado', async () => {
+    const db = makeDb()
+    const loan: any = db.loans[0]
+    loan.type = 'dinero'
+    loan.remainingPrincipal = 800
+    loan.interestRate = 50
+    loan.installmentCount = 4
+    loan.installments = loan.installments.map((i: any) => ({
+      ...i, amount: 400, paid: true, paidDate: '2026-01-01',
+    }))
+    mocks.getStateForRequest.mockResolvedValue(db)
+
+    const res: any = await POST(postRequest({
+      mode: 'abono', loanId: 'ln_1', amount: 400, cashPaymentType: 'interest_only',
+    }))
+    const body = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(body.success).toBe(true)
+    const { calculation, payment } = mocks.applyLoanPayment.mock.calls[0][0]
+    expect(calculation.newRemainingPrincipal).toBe(800)
+    expect(calculation.installments).toHaveLength(5)
+    expect(calculation.settled).toBe(false)
+    expect(payment.metadata.previousRemainingPrincipal).toBe(800)
+    expect(payment.metadata.previousInstallmentCount).toBe(4)
+  })
+
+  it('descuenta el abono a capital del saldo pendiente persistido', async () => {
+    const db = makeDb()
+    const loan: any = db.loans[0]
+    loan.type = 'dinero'
+    loan.remainingPrincipal = 800
+    loan.interestRate = 50
+    loan.installmentCount = 4
+    loan.installments = loan.installments.map((i: any) => ({ ...i, amount: 400, paid: false }))
+    mocks.getStateForRequest.mockResolvedValue(db)
+
+    const res: any = await POST(postRequest({
+      mode: 'abono', loanId: 'ln_1', amount: 200, cashPaymentType: 'capital',
+    }))
+    const body = await res.json()
+
+    expect(res.status).toBe(200)
+    const { calculation, payment } = mocks.applyLoanPayment.mock.calls[0][0]
+    expect(calculation.newRemainingPrincipal).toBe(600)
+    expect(calculation.recalculatedInterestTotal).toBe(300)
+    expect(payment.metadata.previousRemainingPrincipal).toBe(800)
+    expect(payment.metadata.newRemainingPrincipal).toBe(600)
+    expect(loan.remainingPrincipal).toBe(600)
+  })
 })
 
 describe('DELETE /api/payments — reversión de pagos y abonos', () => {
