@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { isLegacyAuthAllowed, isSupabaseConfigured } from '@/server/supabase/env';
 
-const PUBLIC_API_PATHS = new Set(['/api/auth', '/api/binance-p2p', '/api/health']);
+const PUBLIC_API_PATHS = new Set(['/api/auth', '/api/binance-p2p', '/api/health', '/api/lead-requests']);
 
 /**
  * Timeouts de sesión aplicados en servidor.

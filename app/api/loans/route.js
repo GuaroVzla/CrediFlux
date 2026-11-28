@@ -72,6 +72,7 @@ function planErrorResponse(error) {
 
 function prepareState(db) {
   if (!Array.isArray(db.loans)) db.loans = [];
+  if (!Array.isArray(db.leads)) db.leads = [];
   if (!Array.isArray(db.clients)) db.clients = [];
   if (!Array.isArray(db.products)) db.products = [];
   if (!Array.isArray(db.blacklist)) db.blacklist = [];
@@ -105,7 +106,8 @@ export async function POST(request) {
       return NextResponse.json({ success: false, error: 'No autenticado' }, { status: 401 });
     }
 
-    const cfg = readLoanPayload(await request.json());
+    const body = await request.json();
+    const cfg = readLoanPayload(body);
     const client = db.clients.find(c => c.id === cfg.clientId);
     if (!client) {
       return NextResponse.json({ success: false, error: 'Cliente no encontrado' }, { status: 404 });
@@ -169,6 +171,19 @@ export async function POST(request) {
     };
 
     db.loans.unshift(newLoan);
+
+    // Si el financiamiento viene de una solicitud pública aprobada, se marca
+    // el lead como resuelto con el contrato generado (sin duplicar clientes).
+    if (body.leadId) {
+      const lead = (db.leads || []).find(l => String(l?.id) === String(body.leadId));
+      if (lead && canAccessRecord(user, lead)) {
+        lead.loanId = newLoan.id;
+        lead.clientId = newLoan.clientId;
+        lead.status = 'aprobada';
+        lead.updatedAt = new Date().toISOString();
+      }
+    }
+
     await saveStateForRequest(request, db);
 
     return NextResponse.json({

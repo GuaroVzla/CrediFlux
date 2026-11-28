@@ -1,0 +1,214 @@
+import { NextResponse } from 'next/server';
+import {
+  activePlans,
+  canAccessRecord,
+  checkWritePermission,
+  computeLeadEstimate,
+  getPublicLeadCatalog,
+  getRequestUser,
+  getStateForRequest,
+  insertPublicLead,
+  normalizeDashboardState,
+  normalizeDni,
+  saveStateForRequest,
+  validateLeadRequest,
+} from '@/modules/leads/service';
+
+// El catálogo público y el envío no pueden prerenderizarse: leen el estado actual.
+export const dynamic = 'force-dynamic';
+
+/** Catálogo público: sólo productos con existencia y cuotas con tasa activa. */
+export async function GET() {
+  try {
+    const { products } = await getPublicLeadCatalog();
+    return NextResponse.json({
+      success: true,
+      products: products.map((p) => ({
+        id: String(p.id),
+        name: String(p.name || ''),
+        costPrice: Number(p.costPrice) || 0,
+        stock: Number(p.stock) || 0,
+        isCash: Boolean(p.isCash),
+        plans: activePlans(p).map((plan) => ({
+          cuotas: plan.cuotas,
+          rate: plan.rate,
+          total: Number((Number(p.costPrice) * (1 + plan.rate / 100)).toFixed(2)),
+        })),
+      })),
+    });
+  } catch (error) {
+    console.error('Lead requests GET error:', error);
+    return NextResponse.json(
+      { success: false, error: 'No se pudo cargar el catálogo de financiamiento' },
+      { status: 500 }
+    );
+  }
+}
+
+/** Envío anónimo del formulario público. */
+export async function POST(request) {
+  try {
+    const body = await request.json();
+    const { products, ownerId } = await getPublicLeadCatalog();
+    const validated = validateLeadRequest(body, products);
+    if (!validated.ok) {
+      return NextResponse.json({ success: false, error: validated.error }, { status: 400 });
+    }
+
+    const { value, product } = validated;
+    const estimate = computeLeadEstimate(product, value.installmentCount, value.downPayment);
+    const now = new Date().toISOString();
+    const lead = {
+      id: `lead_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`,
+      // Dueño del catálogo: en modo legado permite que el dashboard vea y
+      // resuelva la solicitud con el aislamiento multi-usuario habitual.
+      userId: ownerId || undefined,
+      name: value.name,
+      dni: value.dni,
+      phone: value.phone,
+      address: value.address,
+      productId: value.productId,
+      productName: String(product.name || ''),
+      quantity: 1,
+      downPayment: estimate.downPayment,
+      installmentCount: estimate.installmentCount,
+      interestRate: estimate.interestRate,
+      principal: estimate.principal,
+      totalAmount: estimate.totalAmount,
+      installmentAmount: estimate.installmentAmount,
+      status: 'pendiente',
+      notes: value.notes,
+      decidedAt: null,
+      decidedBy: null,
+      clientId: null,
+      loanId: null,
+      metadata: { source: 'public_form' },
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await insertPublicLead(lead);
+    return NextResponse.json({
+      success: true,
+      message: 'Solicitud enviada. Un administrador la revisará y se pondrá en contacto contigo.',
+      leadId: lead.id,
+    }, { status: 201 });
+  } catch (error) {
+    console.error('Lead requests POST error:', error);
+    return NextResponse.json(
+      { success: false, error: error?.message || 'No se pudo enviar la solicitud' },
+      { status: 500 }
+    );
+  }
+}
+
+/**
+ * Decisión del administrador. Aprobar da de alta al cliente (o reutiliza el
+ * existente por cédula) y devuelve los datos para precargar el financiamiento.
+ * Rechazar conserva la solicitud como rechazada sin crear cliente ni préstamo.
+ */
+export async function PATCH(request) {
+  try {
+    const db = await getStateForRequest(request);
+    normalizeDashboardState(db);
+    const perm = checkWritePermission(request, db);
+    if (!perm.allowed) {
+      return NextResponse.json(
+        { success: false, error: perm.error, licenseExpired: true },
+        { status: 403 }
+      );
+    }
+    const user = perm.user || getRequestUser(request, db);
+    if (!user) {
+      return NextResponse.json({ success: false, error: 'No autenticado' }, { status: 401 });
+    }
+
+    const body = await request.json();
+    const decision = body?.decision === 'approve' || body?.decision === 'reject' ? body.decision : null;
+    if (!body?.id || !decision) {
+      return NextResponse.json(
+        { success: false, error: 'Solicitud y decisión requeridas' },
+        { status: 400 }
+      );
+    }
+
+    const lead = (db.leads || []).find((l) => String(l.id) === String(body.id));
+    if (!lead) {
+      return NextResponse.json({ success: false, error: 'Solicitud no encontrada' }, { status: 404 });
+    }
+    if (!canAccessRecord(user, lead)) {
+      return NextResponse.json({ success: false, error: 'No autorizado para resolver esta solicitud' }, { status: 403 });
+    }
+    if (lead.status !== 'pendiente') {
+      return NextResponse.json({ success: false, error: 'La solicitud ya fue resuelta' }, { status: 409 });
+    }
+
+    const dniKey = normalizeDni(lead.dni);
+    const decisionNotes = String(body?.notes || '').trim().slice(0, 1000);
+    const now = new Date().toISOString();
+    let client = null;
+
+    if (decision === 'approve') {
+      if (dniKey && (db.blacklist || []).some((b) => canAccessRecord(user, b) && normalizeDni(b.dni) === dniKey)) {
+        return NextResponse.json(
+          { success: false, error: 'El solicitante está en la lista negra', blacklisted: true },
+          { status: 409 }
+        );
+      }
+      client = (db.clients || []).find((c) => canAccessRecord(user, c) && dniKey && normalizeDni(c.dni) === dniKey);
+      if (!client) {
+        client = {
+          id: `cli_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`,
+          userId: user.id,
+          name: String(lead.name || '').trim(),
+          dni: String(lead.dni || '').trim(),
+          phone: String(lead.phone || '').trim(),
+          address: String(lead.address || '').trim(),
+          trustLevel: 'Medio',
+          creditLimit: 500,
+          notes: `Registrado desde solicitud pública${lead.id ? ` #${lead.id}` : ''}`,
+          createdAt: now,
+        };
+        db.clients.unshift(client);
+      }
+      lead.status = 'aprobada';
+      lead.clientId = client.id;
+    } else {
+      lead.status = 'rechazada';
+      if (decisionNotes) lead.notes = `${lead.notes || ''}\nRechazo: ${decisionNotes}`.trim();
+    }
+
+    lead.decidedAt = now;
+    lead.decidedBy = user.id;
+    lead.updatedAt = now;
+
+    const product = (db.products || []).find((p) => String(p.id) === String(lead.productId));
+    const plan = product
+      ? activePlans(product).find((p) => p.cuotas === Number(lead.installmentCount)) || null
+      : null;
+
+    await saveStateForRequest(request, db);
+    return NextResponse.json({
+      success: true,
+      message: decision === 'approve'
+        ? 'Solicitud aprobada. Completa la frecuencia de pago para generar el contrato.'
+        : 'Solicitud rechazada y retirada de pendientes.',
+      lead,
+      client,
+      product: product ? {
+        id: String(product.id),
+        name: String(product.name || ''),
+        costPrice: Number(product.costPrice) || 0,
+        isCash: Boolean(product.isCash),
+        stock: Number(product.stock) || 0,
+      } : null,
+      plan: plan ? { cuotas: plan.cuotas, rate: plan.rate } : null,
+    });
+  } catch (error) {
+    console.error('Lead requests PATCH error:', error);
+    return NextResponse.json(
+      { success: false, error: error?.message || 'No se pudo resolver la solicitud' },
+      { status: 500 }
+    );
+  }
+}

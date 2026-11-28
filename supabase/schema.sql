@@ -385,6 +385,47 @@ create trigger capital_movements_set_updated_at
 
 
 -- =============================================================================
+-- 6b. SOLICITUDES PÚBLICAS DE FINANCIAMIENTO
+-- =============================================================================
+
+create table if not exists public.lead_requests (
+  id                    uuid primary key default gen_random_uuid(),
+  user_id               uuid not null references auth.users (id) on delete cascade,
+  name                  text not null check (length(trim(name)) > 0),
+  dni                   text not null check (length(trim(dni)) > 0),
+  phone                 text,
+  address               text,
+  product_id            uuid,
+  product_name          text,
+  quantity              integer not null default 1 check (quantity > 0),
+  down_payment          numeric(18, 2) not null default 0 check (down_payment >= 0),
+  installment_count     integer not null check (installment_count > 0),
+  interest_rate         numeric(18, 2) not null default 0 check (interest_rate >= 0),
+  principal             numeric(18, 2) not null default 0 check (principal >= 0),
+  estimated_total       numeric(18, 2) not null default 0 check (estimated_total >= 0),
+  estimated_installment numeric(18, 2) not null default 0 check (estimated_installment >= 0),
+  status                text not null default 'pendiente' check (status in ('pendiente', 'aprobada', 'rechazada')),
+  notes                 text,
+  decided_at            timestamptz,
+  decided_by            uuid references auth.users (id) on delete set null,
+  client_id             uuid,
+  loan_id               uuid,
+  metadata              jsonb not null default '{}'::jsonb,
+  created_at            timestamptz not null default now(),
+  updated_at            timestamptz not null default now()
+);
+
+create index if not exists lead_requests_user_status_idx
+  on public.lead_requests (user_id, status, created_at desc);
+create index if not exists lead_requests_dni_idx
+  on public.lead_requests (user_id, lower(dni));
+
+drop trigger if exists lead_requests_set_updated_at on public.lead_requests;
+create trigger lead_requests_set_updated_at
+  before update on public.lead_requests
+  for each row execute function public.set_updated_at();
+
+-- =============================================================================
 -- 7. PATRONES DE COMPROBANTES Y AUDITORÍA
 -- =============================================================================
 
@@ -437,7 +478,7 @@ begin
     'profiles', 'user_settings', 'trust_level_configs', 'clients',
     'blacklist_entries', 'products', 'loans', 'loan_installments',
     'payments', 'ecommerce_transactions', 'exchange_rates',
-    'p2p_transactions', 'receipt_patterns'
+    'p2p_transactions', 'receipt_patterns', 'lead_requests'
   ]
   loop
     execute format('drop trigger if exists %I_set_updated_at on public.%I', t, t);
@@ -549,6 +590,7 @@ alter table public.exchange_rates        enable row level security;
 alter table public.p2p_transactions      enable row level security;
 alter table public.capital_movements     enable row level security;
 alter table public.receipt_patterns      enable row level security;
+alter table public.lead_requests         enable row level security;
 alter table public.audit_logs            enable row level security;
 
 -- --------------------------- profiles --------------------------------------
@@ -585,7 +627,7 @@ begin
     'trust_level_configs', 'clients', 'blacklist_entries', 'products',
     'loans', 'loan_installments', 'payments', 'ecommerce_transactions',
     'exchange_rates', 'p2p_transactions', 'receipt_patterns',
-    'capital_movements'
+    'capital_movements', 'lead_requests'
   ]
   loop
     execute format('drop policy if exists %I on public.%I', t || '_select_own', t);

@@ -145,6 +145,7 @@ async function buildDefaultState() {
         createdAt: new Date().toISOString()
       }
     ],
+    leads: [],
     clients: [],
     products: [],
     loans: [],
@@ -179,6 +180,7 @@ async function ensureBootstrapState(data) {
   // asegurar campos base
   if (!state.settings.currency) state.settings.currency = '$';
   if (state.settings.ecommerceCapital == null) state.settings.ecommerceCapital = 5000;
+  if (!Array.isArray(state.leads)) state.leads = [];
   if (!Array.isArray(state.clients)) state.clients = [];
   if (!Array.isArray(state.products)) state.products = [];
   if (!Array.isArray(state.loans)) state.loans = [];

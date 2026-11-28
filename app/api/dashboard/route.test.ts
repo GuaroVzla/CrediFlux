@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   prepareSettings: vi.fn(async () => undefined),
   getReceiptPatternImageUrls: vi.fn(() => ['pattern.png']),
   buildClientsBody: vi.fn(() => ({ clients: [] })),
+  buildLeadsBody: vi.fn(() => ({ leads: [], pendingCount: 0 })),
   buildProductsBody: vi.fn(() => ({ products: [] })),
   buildLoansBody: vi.fn(() => ({ loans: [] })),
   buildPaymentsBody: vi.fn(() => ({ payments: [] })),
@@ -49,6 +50,7 @@ vi.mock('@/server/services/uploads.js', () => ({
 vi.mock('@/server/dashboard/builders', () => ({
   buildCapitalBody: mocks.buildCapitalBody,
   buildClientsBody: mocks.buildClientsBody,
+  buildLeadsBody: mocks.buildLeadsBody,
   buildEcommerceBody: mocks.buildEcommerceBody,
   buildLoansBody: mocks.buildLoansBody,
   buildPaymentsBody: mocks.buildPaymentsBody,
@@ -67,6 +69,7 @@ function makeDb() {
   return {
     ecommerce: [{ id: 'tx_1', userId: 'usr_1', receiptUrl: 'receipt.png' }],
     clients: [],
+    leads: [],
     products: [],
     loans: [],
     payments: [],
@@ -111,6 +114,7 @@ describe('GET /api/dashboard', () => {
       'capitalMovements',
       'clients',
       'ecommerce',
+      'leads',
       'loans',
       'payments',
       'products',

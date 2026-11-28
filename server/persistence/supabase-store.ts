@@ -98,8 +98,9 @@ function badRequest(error: { message: string } | null, context: string) {
  * `user_settings.data`, `payments.metadata`, `exchange_rates` y
  * `receipt_patterns` se conservan completos porque el mapper los necesita.
  */
-const SCOPED_COLUMNS: Partial<Record<keyof Database['public']['Tables'], string>> = {
+const SCOPED_COLUMNS: Record<string, string> = {
   clients: 'id, user_id, name, dni, phone, address, trust_level, credit_limit, notes, is_active, created_at, updated_at',
+  lead_requests: 'id, user_id, name, dni, phone, address, product_id, product_name, quantity, down_payment, installment_count, interest_rate, principal, estimated_total, estimated_installment, status, notes, decided_at, decided_by, client_id, loan_id, metadata, created_at, updated_at',
   products: 'id, user_id, name, category, is_cash, installment_rates, cost_price, sale_price, profit_margin_percent, manual_sale_price, stock, created_at, updated_at',
   loans: 'id, user_id, client_id, client_name, type, product_id, product_name, principal, down_payment, financed_amount, interest_rate, total_amount, installment_count, installment_amount, frequency, start_date, notes, status, archived, archived_at, archive_reason, final_status, metadata, created_at, updated_at',
   loan_installments: 'id, loan_id, installment_number, due_date, amount, paid, paid_date, receipt_ref',
@@ -112,7 +113,7 @@ const SCOPED_COLUMNS: Partial<Record<keyof Database['public']['Tables'], string>
   capital_movements: 'id, user_id, type, amount_usd, currency_origin, exchange_rate, notes, created_at, updated_at',
 };
 
-async function readAll<T>(supabase: DbClient, table: keyof Database['public']['Tables'], userId: string, order?: { column: string; ascending?: boolean }) {
+async function readAll<T>(supabase: DbClient, table: keyof Database['public']['Tables'] | string, userId: string, order?: { column: string; ascending?: boolean }) {
   let query = (supabase as any).from(table).select(SCOPED_COLUMNS[table] || '*').eq('user_id', userId);
   if (order) query = query.order(order.column, { ascending: order.ascending ?? false });
   const { data, error } = await query;
@@ -128,6 +129,7 @@ function emptyState() {
   return {
     settings: {},
     users: [],
+    leads: [],
     clients: [],
     products: [],
     loans: [],
@@ -308,7 +310,7 @@ async function getScopedState(auth: RequestAuth): Promise<AnyRecord> {
   const supabase = auth.supabase!;
   const userId = auth.userId!;
 
-  const [profileResult, settingsResult, trustResult, clients, products, loans, installments, payments, ecommerce, blacklist, patterns, rates, p2p, capital] =
+  const [profileResult, settingsResult, trustResult, leads, clients, products, loans, installments, payments, ecommerce, blacklist, patterns, rates, p2p, capital] =
     await Promise.all([
       supabase.from('profiles')
         .select('id, username, full_name, company_name, email, address, phone, role, is_active, license_key, license_status, license_assigned_at, license_expires_at, license_duration_months, monthly_capitals, created_at, updated_at')
@@ -319,6 +321,7 @@ async function getScopedState(auth: RequestAuth): Promise<AnyRecord> {
       supabase.from('trust_level_configs')
         .select('tier, label, description, sort_order')
         .eq('user_id', userId).order('sort_order', { ascending: true }),
+      readAll<any>(supabase, 'lead_requests', userId, { column: 'created_at', ascending: false }),
       readAll<any>(supabase, 'clients', userId, { column: 'created_at', ascending: false }),
       readAll<any>(supabase, 'products', userId, { column: 'created_at', ascending: false }),
       readAll<any>(supabase, 'loans', userId, { column: 'created_at', ascending: false }),
@@ -361,6 +364,7 @@ async function getScopedState(auth: RequestAuth): Promise<AnyRecord> {
   const state: AnyRecord = {
     settings,
     users: profiles.map(profileToLegacyUser).filter(Boolean),
+    leads: leads.map(mapLead),
     clients: clients.map(mapClient),
     products: products.map(mapProduct),
     loans: loans.map((loan) => mapLoan(loan, installmentsByLoan.get(loan.id) || [])),
@@ -435,6 +439,35 @@ function mapSettings(row: UserSettingRow | null, trustRows: any[]) {
 
   decryptStateSecretsInMemory({ settings });
   return settings;
+}
+
+function mapLead(row: AnyRecord) {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    name: row.name || '',
+    dni: row.dni || '',
+    phone: row.phone || '',
+    address: row.address || '',
+    productId: row.product_id || null,
+    productName: row.product_name || '',
+    quantity: int(row.quantity, 1),
+    downPayment: num(row.down_payment),
+    installmentCount: int(row.installment_count, 1),
+    interestRate: num(row.interest_rate),
+    principal: num(row.principal),
+    totalAmount: num(row.estimated_total),
+    installmentAmount: num(row.estimated_installment),
+    status: ['pendiente', 'aprobada', 'rechazada'].includes(row.status) ? row.status : 'pendiente',
+    notes: row.notes || '',
+    decidedAt: row.decided_at || null,
+    decidedBy: row.decided_by || null,
+    clientId: row.client_id || null,
+    loanId: row.loan_id || null,
+    metadata: row.metadata && typeof row.metadata === 'object' ? row.metadata : {},
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
 }
 
 function mapClient(row: AnyRecord) {
@@ -686,6 +719,7 @@ async function persistScopedState(auth: RequestAuth, state: AnyRecord) {
   await syncSettings(supabase, userId, state.settings, auth.profile);
   await syncTrustLevels(supabase, userId, state.settings);
 
+  const leads = Array.isArray(state.leads) ? state.leads : [];
   const clients = Array.isArray(state.clients) ? state.clients : [];
   const products = Array.isArray(state.products) ? state.products : [];
   const loans = Array.isArray(state.loans) ? state.loans : [];
@@ -697,6 +731,7 @@ async function persistScopedState(auth: RequestAuth, state: AnyRecord) {
   const clientIds = new Set(clients.map((c) => toUuid(c.id)));
   const productIds = new Set(products.map((p) => toUuid(p.id)));
 
+  await syncCollection(supabase, userId, 'lead_requests', leads.map((l) => leadRow(userId, l)));
   await syncCollection(supabase, userId, 'clients', clients.map((c) => clientRow(userId, c)));
   await syncCollection(supabase, userId, 'products', products.map((p) => productRow(userId, p)));
 
@@ -732,7 +767,7 @@ async function persistScopedState(auth: RequestAuth, state: AnyRecord) {
 async function syncCollection(
   supabase: DbClient,
   userId: string,
-  table: keyof Database['public']['Tables'],
+  table: keyof Database['public']['Tables'] | string,
   rows: AnyRecord[]
 ) {
   const { data: existing, error: readError } = await (supabase as any)
@@ -871,6 +906,36 @@ async function syncTrustLevels(supabase: DbClient, userId: string, settings: Any
   void supabase;
   void userId;
   void settings;
+}
+
+function leadRow(userId: string, lead: AnyRecord) {
+  const status = ['pendiente', 'aprobada', 'rechazada'].includes(lead.status) ? lead.status : 'pendiente';
+  return {
+    id: toUuid(lead.id),
+    user_id: userId,
+    name: String(lead.name || ''),
+    dni: String(lead.dni || ''),
+    phone: text(lead.phone),
+    address: text(lead.address),
+    product_id: lead.productId ? toUuid(lead.productId) : null,
+    product_name: text(lead.productName),
+    quantity: int(lead.quantity, 1),
+    down_payment: num(lead.downPayment),
+    installment_count: int(lead.installmentCount, 1),
+    interest_rate: num(lead.interestRate),
+    principal: num(lead.principal),
+    estimated_total: num(lead.totalAmount),
+    estimated_installment: num(lead.installmentAmount),
+    status,
+    notes: text(lead.notes),
+    decided_at: lead.decidedAt || null,
+    decided_by: lead.decidedBy ? toUuid(lead.decidedBy) : null,
+    client_id: lead.clientId ? toUuid(lead.clientId) : null,
+    loan_id: lead.loanId ? toUuid(lead.loanId) : null,
+    metadata: lead.metadata && typeof lead.metadata === 'object' ? lead.metadata : {},
+    created_at: lead.createdAt || new Date().toISOString(),
+    updated_at: lead.updatedAt || new Date().toISOString(),
+  };
 }
 
 function clientRow(userId: string, client: AnyRecord) {

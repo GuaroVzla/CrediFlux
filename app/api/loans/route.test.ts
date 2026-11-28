@@ -57,6 +57,7 @@ function makeDb() {
   }
   return {
     loans: [loan],
+    leads: [],
     clients: [{ id: 'cli_1', userId: 'usr_1', name: 'Cliente', dni: 'V-1' }],
     products: [{ id: 'p1', userId: 'usr_1', name: 'Laptop', costPrice: 500, stock: 2 }],
     payments: [{ id: 'pay_1', loanId: 'ln_1', amount: 137.5, installmentNumber: 1 }],
@@ -115,6 +116,38 @@ describe('POST /api/loans — financiamiento de dinero', () => {
     expect(body.loan.installments.every((i: any) => i.amount === 150)).toBe(true)
     // El estado modificado se persiste para que la tabla se actualice al recargar.
     expect(mocks.saveStateForRequest).toHaveBeenCalledWith(expect.anything(), db)
+  })
+
+  it('vincula el contrato generado con la solicitud pública aprobada', async () => {
+    const db = makeDb()
+    db.leads = [{ id: 'lead_1', userId: 'usr_1', status: 'aprobada', clientId: 'cli_1' }] as any
+    mocks.getStateForRequest.mockResolvedValue(db)
+    mocks.checkWritePermission.mockReturnValue({ allowed: true, user })
+    mocks.getRequestUser.mockReturnValue(user)
+    mocks.saveStateForRequest.mockResolvedValue(true)
+
+    const res: any = await POST(postRequest({
+      clientId: 'cli_1',
+      type: 'producto',
+      productId: 'p1',
+      items: [{ productId: 'p1', quantity: 1 }],
+      principal: 500,
+      downPayment: 0,
+      interestRate: 10,
+      installmentCount: 4,
+      frequency: 'mensual',
+      startDate: '2026-01-01',
+      leadId: 'lead_1',
+    }))
+    const body = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(db.leads[0]).toMatchObject({
+      id: 'lead_1',
+      status: 'aprobada',
+      clientId: 'cli_1',
+      loanId: body.loan.id,
+    })
   })
 
   it('rechaza el financiamiento de DINERO cuando el stock es insuficiente', async () => {

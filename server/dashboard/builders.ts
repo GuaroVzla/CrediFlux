@@ -30,6 +30,7 @@ import {
 /** Iguala la normalización que hacían los GET de forma independiente. */
 export function normalizeDashboardState(db: any) {
   if (!db || typeof db !== 'object') return;
+  if (!Array.isArray(db.leads)) db.leads = [];
   if (!Array.isArray(db.clients)) db.clients = [];
   if (!Array.isArray(db.products)) db.products = [];
   if (!Array.isArray(db.loans)) db.loans = [];
@@ -65,6 +66,23 @@ export function getReceiptPatternImageUrls(db: any): string[] {
   if (currentUser?.role !== 'admin') return [];
   const patterns = Array.isArray(db?.receiptPatterns) ? db.receiptPatterns : [];
   return patterns.map((p: any) => enrichReceiptPattern(p)?.imageUrl);
+}
+
+// -----------------------------------------------------------------------------
+// LEADS (solicitudes públicas de financiamiento)
+// -----------------------------------------------------------------------------
+export function buildLeadsBody(db: any, user: any) {
+  const leads = scopeRecords(db.leads || [], user)
+    .slice()
+    .sort((a: any, b: any) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  return {
+    success: true,
+    leads: leads.map((lead: any) => ({
+      ...lead,
+      status: ['pendiente', 'aprobada', 'rechazada'].includes(lead.status) ? lead.status : 'pendiente',
+    })),
+    pendingCount: leads.filter((lead: any) => lead.status === 'pendiente').length,
+  };
 }
 
 // -----------------------------------------------------------------------------

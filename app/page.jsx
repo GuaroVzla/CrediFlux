@@ -177,6 +177,15 @@ export default function CrediFluxApp() {
   const [payments, setPayments] = useState([]);
   const [ecommerceData, setEcommerceData] = useState({ summary: {}, transactions: [] });
 
+  // Solicitudes enviadas desde el enlace público. Se muestran en el KPI
+  // "Cobros vencidos y solicitudes" y generan una notificación al llegar.
+  const [leads, setLeads] = useState([]);
+  const [leadBusyId, setLeadBusyId] = useState(null);
+  const [shareCopied, setShareCopied] = useState(false);
+  const previousPendingCountRef = useRef(null);
+  const pendingLeads = leads.filter(l => l && l.status === 'pendiente');
+  const pendingLeadCount = pendingLeads.length;
+
   // Capital (Aportes y Retiros)
   const [capitalModal, setCapitalModal] = useState({ open: false, tab: 'movimiento', type: 'APORTE_CAPITAL', amount: '', notes: '', loading: false });
   const [capitalMovements, setCapitalMovements] = useState([]);
@@ -410,6 +419,16 @@ export default function CrediFluxApp() {
   useEffect(() => () => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
   }, []);
+
+  // Notificación del sistema: se dispara cuando llegan solicitudes nuevas
+  // (el primer conteo sólo inicializa la referencia para no avisar al cargar).
+  useEffect(() => {
+    const previous = previousPendingCountRef.current;
+    previousPendingCountRef.current = pendingLeadCount;
+    if (previous === null || pendingLeadCount <= previous) return;
+    const delta = pendingLeadCount - previous;
+    notify(`${delta} nueva${delta > 1 ? 's' : ''} solicitud${delta > 1 ? 'es' : ''} de financiamiento pendiente${delta > 1 ? 's' : ''}. Revisa el dashboard.`);
+  }, [pendingLeadCount, notify]);
 
   // ---------- Vista previa de clave: clic para mostrar / clic para ocultar ----------
   // No usamos AbortController: en Next 16 abortar una petición mientras el proxy/middleware
@@ -774,11 +793,12 @@ export default function CrediFluxApp() {
       // Una sola petición para los 7 módulos (una sola lectura del estado en el
       // servidor). Si el endpoint agregado falla, se mantiene el comportamiento
       // legado de 7 peticiones para no romper la sincronización.
-      let resClients, resProducts, resLoans, resPayments, resEcom, resSettings, resCapital;
+      let resClients, resProducts, resLoans, resPayments, resEcom, resSettings, resCapital, resLeads;
       try {
         const resDashboard = await fetch('/api/dashboard', { headers });
         const dashboard = await resDashboard.json();
         if (!dashboard.success) throw new Error(dashboard.error || 'Dashboard no disponible');
+        resLeads = dashboard.leads;
         resClients = dashboard.clients;
         resProducts = dashboard.products;
         resLoans = dashboard.loans;
@@ -824,6 +844,7 @@ export default function CrediFluxApp() {
         }));
       }
       if (resLoans.success) setLoans(resLoans.loans);
+      if (resLeads?.success) setLeads(resLeads.leads || []);
       if (resPayments?.success) setPayments(resPayments.payments || []);
       if (resEcom.success) setEcommerceData(resEcom);
 
@@ -882,6 +903,93 @@ export default function CrediFluxApp() {
       notify('Error al sincronizar datos', 'error');
     } finally {
       setLoading(false);
+    }
+  };
+
+  /**
+   * Resuelve una solicitud pública desde el dashboard. Al aprobar, el backend
+   * crea/reutiliza el cliente y devuelve los datos para abrir el modal de
+   * financiamiento ya precargado; la frecuencia la elige el usuario en el modal.
+   */
+  const handleLeadDecision = async (lead, decision) => {
+    if (isUserExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
+    if (!lead?.id || leadBusyId) return;
+    setLeadBusyId(String(lead.id));
+    try {
+      const savedUser = localStorage.getItem('crediflux_user') || localStorage.getItem('ricardo_user');
+      const userId = savedUser ? JSON.parse(savedUser).id : '';
+      const res = await fetch('/api/lead-requests', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'x-user-id': userId || currentUser?.id || '' },
+        body: JSON.stringify({ id: lead.id, decision }),
+      });
+      const data = await res.json();
+      if (data.licenseExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
+      if (!res.ok || !data.success) {
+        notify(data.error || 'No se pudo resolver la solicitud', 'error');
+        return;
+      }
+
+      await fetchAllData();
+
+      if (decision === 'approve') {
+        const product = data.product || {};
+        const isCash = Boolean(product.isCash)
+          || String(product.category || '').toLowerCase() === 'efectivo'
+          || /\befectivo\b/i.test(String(product.name || ''));
+        setLoanModal({
+          open: true,
+          data: {
+            clientId: data.client?.id || lead.clientId || '',
+            clientName: data.client?.name || lead.name || '',
+            type: isCash ? 'dinero' : 'producto',
+            productId: lead.productId || '',
+            items: lead.productId ? [{ productId: lead.productId, quantity: Number(lead.quantity) || 1 }] : [],
+            principal: Number(lead.principal) || Number(product.costPrice) || 0,
+            downPayment: Number(lead.downPayment) || 0,
+            interestMode: 'percent',
+            interestRate: Number(lead.interestRate) || Number(data.plan?.rate) || 0,
+            interestAmount: 0,
+            interestRateUnlocked: false,
+            installmentCount: Number(lead.installmentCount) || 4,
+            // El solicitante NO elige frecuencia: se deja el valor por defecto
+            // y el administrador la confirma antes de Generar contrato.
+            frequency: 'quincenal',
+            startDate: new Date().toISOString().split('T')[0],
+            notes: `Solicitud pública #${lead.id}${lead.notes ? `\n${lead.notes}` : ''}`,
+            leadId: lead.id,
+          },
+        });
+      }
+      notify(data.message || (decision === 'approve'
+        ? 'Solicitud aprobada. Revisa el financiamiento precargado.'
+        : 'Solicitud rechazada y retirada de pendientes.'));
+    } catch (err) {
+      notify(err?.message || 'Error de conexión al resolver la solicitud', 'error');
+    } finally {
+      setLeadBusyId(null);
+    }
+  };
+
+  /** Enlace compartible del formulario público. */
+  const copyShareLink = async () => {
+    try {
+      const link = `${window.location.origin}/solicitar`;
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(link);
+      } else {
+        const input = document.createElement('textarea');
+        input.value = link;
+        document.body.appendChild(input);
+        input.select();
+        document.execCommand('copy');
+        document.body.removeChild(input);
+      }
+      setShareCopied(true);
+      notify('Enlace del formulario copiado al portapapeles.');
+      setTimeout(() => setShareCopied(false), 2500);
+    } catch {
+      notify('No se pudo copiar el enlace. Cópialo manualmente: /solicitar', 'error');
     }
   };
 
@@ -2352,6 +2460,30 @@ export default function CrediFluxApp() {
               </div>
             </div>
 
+            {/* Notificación persistente de solicitudes públicas pendientes */}
+            {pendingLeadCount > 0 && (
+              <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
+                    <UserPlus className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h4 className="font-semibold text-emerald-200 text-sm">Nuevas solicitudes de financiamiento</h4>
+                    <p className="text-slate-400 text-xs">
+                      <strong className="text-emerald-400">{pendingLeadCount} solicitud{pendingLeadCount !== 1 ? 'es' : ''} pendiente{pendingLeadCount !== 1 ? 's' : ''}</strong> de{' '}
+                      <span className="text-slate-300">Cobros vencidos y solicitudes</span>.
+                    </p>
+                  </div>
+                </div>
+                <button type="button"
+                  onClick={() => document.getElementById('solicitudes-kpi')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                  className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-semibold text-xs transition-all shadow-md min-h-[44px] min-w-[44px]"
+                >
+                  Ver solicitudes
+                </button>
+              </div>
+            )}
+
             {/* Alertas urgentes */}
             {urgentCount > 0 && (
               <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
@@ -2857,63 +2989,114 @@ export default function CrediFluxApp() {
               </div>
             )}
 
-            {/* Bloque: Cobros urgentes y accesos rápidos */}
+            {/* Bloque: Cobros vencidos, solicitudes y accesos rápidos */}
             <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-              <div className="lg:col-span-2">
+              <div className="lg:col-span-2" id="solicitudes-kpi">
                 <div className={`${card} p-5 h-full`}>
                   <div className="flex items-center justify-between mb-3">
                     <h3 className="text-sm font-bold text-slate-200 flex items-center gap-2">
                       <Clock className="w-4 h-4 text-amber-400" />
-                      Cobros urgentes y vencimientos
+                      Cobros vencidos y solicitudes
                     </h3>
                     <button type="button" onClick={() => setActiveTab('loans')} className="text-xs font-semibold text-emerald-400 hover:text-emerald-400">
-                      Ver todos ({loans.length}) →
+                      Ver financiamientos ({loans.length}) →
                     </button>
                   </div>
 
-                  {urgentCount === 0 ? (
-                    <div className="text-center py-10 text-slate-400">
-                      <CheckCircle className="w-10 h-10 text-emerald-400 mx-auto mb-2 opacity-70" />
-                      <p className="text-sm font-medium">Toda la cartera está al día.</p>
-                    </div>
-                  ) : (
-                    <div className="space-y-2.5">
-                      {loans
-                        .filter(l => l.status === 'moroso' || l.status === 'proximo')
-                        .slice(0, 4)
-                        .map(loan => (
-                          <div key={loan.id} className="flex items-center justify-between p-3 rounded-2xl bg-slate-800/40 border border-slate-800 hover:border-slate-700 transition-all">
-                            <div className="flex items-center gap-3 min-w-0">
-                              <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${loan.status === 'moroso' ? 'bg-rose-500 motion-safe:animate-pulse' : 'bg-amber-400'}`} />
-                              <div className="min-w-0">
-                                <h5 className="font-semibold text-sm text-slate-200 truncate">{loan.clientName}</h5>
-                                <p className="text-xs text-slate-400 truncate">{loan.productName} • Cuota: {fmtUsd(loan.installmentAmount)}</p>
-                              </div>
+                  <div className="space-y-4">
+                    {/* Solicitudes enviadas desde el enlace público */}
+                    {pendingLeadCount > 0 && (
+                      <div className="space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-xs font-bold uppercase tracking-wide text-emerald-400">
+                            Solicitudes pendientes ({pendingLeadCount})
+                          </p>
+                          <button type="button" onClick={copyShareLink} className="text-xs font-semibold text-emerald-400 hover:text-emerald-300">
+                            {shareCopied ? '¡Enlace copiado!' : 'Copiar enlace del formulario'}
+                          </button>
+                        </div>
+                        {pendingLeads.slice(0, 4).map(lead => (
+                          <div key={lead.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-2xl bg-emerald-500/5 border border-emerald-500/20">
+                            <div className="min-w-0">
+                              <h5 className="font-semibold text-sm text-slate-200 truncate">
+                                {lead.name} <span className="font-normal text-xs text-slate-400">({lead.dni})</span>
+                              </h5>
+                              <p className="text-xs text-slate-400 truncate">
+                                {lead.productName || 'Producto'} • {lead.installmentCount} cuotas • {fmtUsd(lead.totalAmount)}
+                                {Number(lead.downPayment) > 0 ? ` • Abono ${fmtUsd(lead.downPayment)}` : ''}
+                              </p>
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
-                              <span className={`px-2 py-0.5 rounded-full text-xs font-bold border ${loan.status === 'moroso' ? 'bg-rose-500/10 text-rose-400 border-rose-500/20' : 'bg-amber-500/10 text-amber-400 border-amber-500/20'}`}>
-                                {loan.status === 'moroso' ? 'Atrasado' : 'Próximo'}
-                              </span>
                               <button type="button"
-                                onClick={() => {
-                                  if (isUserExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
-                                  const firstUnpaid = (loan.installments || []).find(i => !i.paid);
-                                  setQuickPayMode('cuota');
-                                  setQuickPayInstallment(firstUnpaid ? String(firstUnpaid.number) : '');
-                                  setQuickPayAmount(firstUnpaid
-                                    ? Number(firstUnpaid.amount).toFixed(2)
-                                    : pendingBalance(loan.installments).toFixed(2));
-                                  setQuickPayModal({ open: true, loan });
-                                }}
-                                className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-xs"
+                                disabled={leadBusyId === String(lead.id)}
+                                onClick={() => handleLeadDecision(lead, 'reject')}
+                                className="px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 font-bold text-xs disabled:opacity-50"
                               >
-                                Cobrar
+                                Rechazar
+                              </button>
+                              <button type="button"
+                                disabled={leadBusyId === String(lead.id)}
+                                onClick={() => handleLeadDecision(lead, 'approve')}
+                                className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-xs disabled:opacity-50"
+                              >
+                                {leadBusyId === String(lead.id) ? 'Procesando…' : 'Aprobar'}
                               </button>
                             </div>
                           </div>
                         ))}
-                    </div>
-                  )}
+                        {pendingLeadCount > 4 && (
+                          <p className="text-xs text-slate-400 text-center">y {pendingLeadCount - 4} solicitudes más…</p>
+                        )}
+                      </div>
+                    )}
+
+                    {urgentCount === 0 && pendingLeadCount === 0 ? (
+                      <div className="text-center py-10 text-slate-400">
+                        <CheckCircle className="w-10 h-10 text-emerald-400 mx-auto mb-2 opacity-70" />
+                        <p className="text-sm font-medium">Toda la cartera está al día y no hay solicitudes pendientes.</p>
+                      </div>
+                    ) : urgentCount > 0 ? (
+                      <div className="space-y-2.5">
+                        {pendingLeadCount > 0 && (
+                          <p className="text-xs font-bold uppercase tracking-wide text-amber-400">Cobros vencidos y próximos</p>
+                        )}
+                        {loans
+                          .filter(l => l.status === 'moroso' || l.status === 'proximo')
+                          .slice(0, 4)
+                          .map(loan => (
+                            <div key={loan.id} className="flex items-center justify-between p-3 rounded-2xl bg-slate-800/40 border border-slate-800 hover:border-slate-700 transition-all">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${loan.status === 'moroso' ? 'bg-rose-500 motion-safe:animate-pulse' : 'bg-amber-400'}`} />
+                                <div className="min-w-0">
+                                  <h5 className="font-semibold text-sm text-slate-200 truncate">{loan.clientName}</h5>
+                                  <p className="text-xs text-slate-400 truncate">{loan.productName} • Cuota: {fmtUsd(loan.installmentAmount)}</p>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className={`px-2 py-0.5 rounded-full text-xs font-bold border ${loan.status === 'moroso' ? 'bg-rose-500/10 text-rose-400 border-rose-500/20' : 'bg-amber-500/10 text-amber-400 border-amber-500/20'}`}>
+                                  {loan.status === 'moroso' ? 'Atrasado' : 'Próximo'}
+                                </span>
+                                <button type="button"
+                                  onClick={() => {
+                                    if (isUserExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
+                                    const firstUnpaid = (loan.installments || []).find(i => !i.paid);
+                                    setQuickPayMode('cuota');
+                                    setQuickPayInstallment(firstUnpaid ? String(firstUnpaid.number) : '');
+                                    setQuickPayAmount(firstUnpaid
+                                      ? Number(firstUnpaid.amount).toFixed(2)
+                                      : pendingBalance(loan.installments).toFixed(2));
+                                    setQuickPayModal({ open: true, loan });
+                                  }}
+                                  className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-xs"
+                                >
+                                  Cobrar
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
               </div>
 
@@ -2935,6 +3118,13 @@ export default function CrediFluxApp() {
                     className={`w-full flex items-center justify-between p-3 rounded-2xl font-semibold text-xs transition-all border ${themeDark ? 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/20 text-emerald-400' : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-900 shadow-sm'}`}
                   >
                     <span className="flex items-center gap-2"><Plus className="w-4 h-4" />Nuevo financiamiento</span>
+                    <ArrowUpRight className="w-4 h-4" />
+                  </button>
+                  <button type="button"
+                    onClick={copyShareLink}
+                    className={`w-full flex items-center justify-between p-3 rounded-2xl font-semibold text-xs transition-all border ${themeDark ? 'bg-teal-500/10 hover:bg-teal-500/20 border-teal-500/20 text-teal-300' : 'bg-teal-50 hover:bg-teal-100 border-teal-300 text-teal-950 shadow-sm'}`}
+                  >
+                    <span className="flex items-center gap-2"><FileText className="w-4 h-4" />{shareCopied ? '¡Enlace copiado!' : 'Compartir link de solicitudes'}</span>
                     <ArrowUpRight className="w-4 h-4" />
                   </button>
                   <button type="button"
@@ -7219,6 +7409,8 @@ export default function CrediFluxApp() {
                   principal: Number(base) || 0,
                   downPayment: down,
                   notes: draft.notes || '',
+                  // Vincula el contrato con la solicitud pública aprobada.
+                  leadId: draft.leadId || null,
                   ...condiciones
                 };
 

@@ -52,6 +52,8 @@ const INITIAL_DATA = {
       createdAt: "2026-01-01T08:00:00.000Z"
     }
   ],
+  // Solicitudes enviadas desde el enlace público de financiamiento.
+  leads: [],
   clients: [
     {
       id: "cli_1",
@@ -422,7 +424,7 @@ export function getDb() {
     // Migración multi-tenancy: aislar datos por usuario (userId/ownerId).
     const adminOwner = (data.users.find(u => u.role === 'admin') || data.users[0] || { id: 'usr_admin' });
     const defaultOwnerId = adminOwner.id || 'usr_admin';
-    const ownableCollections = ['clients', 'products', 'loans', 'payments', 'ecommerce', 'blacklist'];
+    const ownableCollections = ['leads', 'clients', 'products', 'loans', 'payments', 'ecommerce', 'blacklist'];
     ownableCollections.forEach((key) => {
       if (!Array.isArray(data[key])) data[key] = [];
       data[key] = data[key].map((item) => {

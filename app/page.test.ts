@@ -97,6 +97,21 @@ describe('M-009: page.jsx — invariantes de paginación y sesión', () => {
     expect(source).toContain("? 'Pago de intereses'")
   })
 
+  it('integra las solicitudes públicas en el KPI renombrado con aprobación, rechazo y enlace compartible', () => {
+    expect(source).toContain('Cobros vencidos y solicitudes')
+    expect(source).not.toContain('Cobros urgentes y vencimientos')
+    expect(source).toContain('resLeads = dashboard.leads')
+    expect(source).toContain('setLeads(resLeads.leads || [])')
+    expect(source).toContain('Solicitudes pendientes ({pendingLeadCount})')
+    expect(source).toContain("handleLeadDecision(lead, 'approve')")
+    expect(source).toContain("handleLeadDecision(lead, 'reject')")
+    expect(source).toContain("fetch('/api/lead-requests'")
+    expect(source).toContain('leadId: lead.id')
+    expect(source).toContain('leadId: draft.leadId || null')
+    expect(source).toContain('${window.location.origin}/solicitar')
+    expect(source).toContain('Nuevas solicitudes de financiamiento')
+  })
+
   it('valida tokens de alto contraste en el header y KPIs del Tema Claro', () => {
     // Header brand contrast
     expect(source).toContain("themeDark ? 'text-white' : 'text-slate-900'")

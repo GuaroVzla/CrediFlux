@@ -5,6 +5,7 @@ import { resolveUploadUrls } from '@/server/services/uploads.js';
 import {
   buildCapitalBody,
   buildClientsBody,
+  buildLeadsBody,
   buildEcommerceBody,
   buildLoansBody,
   buildPaymentsBody,
@@ -55,6 +56,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       success: true,
+      leads: buildLeadsBody(db, user),
       clients: buildClientsBody(db, user),
       products: buildProductsBody(db, user),
       loans: buildLoansBody(db, user),
