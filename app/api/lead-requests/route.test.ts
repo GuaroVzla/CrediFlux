@@ -132,6 +132,44 @@ describe('/api/lead-requests', () => {
     }))
   })
 
+  it('guarda la cantidad solicitada de DINERO con el estimado multiplicado', async () => {
+    const cashProduct = {
+      ...product,
+      id: 'prod_cash',
+      name: 'PRESTAMO DE DINERO EN BS',
+      costPrice: 500,
+      stock: 10,
+      isCash: true,
+    }
+    mocks.getPublicLeadCatalog.mockResolvedValue({ products: [cashProduct], ownerId: 'usr_1', mode: 'supabase' })
+
+    const res: any = await POST(new Request('http://localhost/api/lead-requests', {
+      method: 'POST',
+      body: JSON.stringify({ ...leadInput, productId: 'prod_cash', quantity: 3, downPayment: 100 }),
+      headers: { 'Content-Type': 'application/json' },
+    }))
+    const body = await res.json()
+    expect(res.status).toBe(201)
+    expect(body.success).toBe(true)
+    expect(mocks.insertPublicLead).toHaveBeenCalledWith(expect.objectContaining({
+      productId: 'prod_cash',
+      quantity: 3,
+      principal: 1500,
+      totalAmount: 1700,
+      installmentAmount: 425,
+    }))
+  })
+
+  it('rechaza una cantidad superior al stock disponible', async () => {
+    const res: any = await POST(new Request('http://localhost/api/lead-requests', {
+      method: 'POST',
+      body: JSON.stringify({ ...leadInput, quantity: 4 }),
+      headers: { 'Content-Type': 'application/json' },
+    }))
+    expect(res.status).toBe(400)
+    expect(mocks.insertPublicLead).not.toHaveBeenCalled()
+  })
+
   it('rechaza campos obligatorios y abonos incoherentes', async () => {
     const missing: any = await POST(new Request('http://localhost/api/lead-requests', {
       method: 'POST',

@@ -20,7 +20,7 @@ type Props = { products: PublicLeadProduct[] };
 export default function LeadForm({ products }: Props) {
   const [form, setForm] = useState({
     name: '', dni: '', phone: '', address: '',
-    productId: products[0]?.id || '', installmentCount: '', downPayment: '',
+    productId: products[0]?.id || '', quantity: '1', installmentCount: '', downPayment: '',
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -33,7 +33,11 @@ export default function LeadForm({ products }: Props) {
   const plans = product?.plans || [];
   const count = Number(form.installmentCount) || plans[0]?.cuotas || 0;
   const plan = plans.find((p) => p.cuotas === count) || null;
-  const principal = Number(product?.costPrice) || 0;
+  const isCash = Boolean(product?.isCash);
+  const stock = Math.max(1, Math.trunc(Number(product?.stock) || 1));
+  const quantity = Math.max(1, Math.trunc(Number(form.quantity)) || 1);
+  const unitPrice = Number(product?.costPrice) || 0;
+  const principal = Number((unitPrice * quantity).toFixed(2));
   const rate = Number(plan?.rate) || 0;
   const interest = Number((principal * (rate / 100)).toFixed(2));
   const rawDown = Number(form.downPayment);
@@ -61,6 +65,10 @@ export default function LeadForm({ products }: Props) {
       setError('Selecciona una cantidad de cuotas con tasa activa.');
       return;
     }
+    if (quantity < 1 || quantity > stock) {
+      setError(`La cantidad debe estar entre 1 y ${stock}.`);
+      return;
+    }
     if (down > principal) {
       setError('El abono inicial no puede superar el monto del producto.');
       return;
@@ -77,6 +85,7 @@ export default function LeadForm({ products }: Props) {
           phone: form.phone,
           address: form.address,
           productId: form.productId,
+          quantity,
           installmentCount: count,
           downPayment: down,
         }),
@@ -146,13 +155,18 @@ export default function LeadForm({ products }: Props) {
             <select className={field} value={form.productId} onChange={(e) => {
               const next = products.find((p) => p.id === e.target.value);
               patch('productId', e.target.value);
-              setForm((prev) => ({ ...prev, productId: e.target.value, installmentCount: String(next?.plans[0]?.cuotas || ''), downPayment: '' }));
+              setForm((prev) => ({ ...prev, productId: e.target.value, quantity: '1', installmentCount: String(next?.plans[0]?.cuotas || ''), downPayment: '' }));
             }} required>
               {products.map((p) => (
                 <option key={p.id} value={p.id}>{p.name} — {fmtUsd(p.costPrice)} (stock {p.stock})</option>
               ))}
             </select>
           </label>
+          {isCash && (
+            <label className={label}>Cantidad *
+              <input className={field} type="number" min="1" max={stock} step="1" value={form.quantity} onChange={(e) => patch('quantity', e.target.value)} required />
+            </label>
+          )}
           <label className={label}>Cantidad de cuotas *
             <select className={field} value={form.installmentCount || (plans[0]?.cuotas ?? '')} onChange={(e) => patch('installmentCount', e.target.value)} required>
               {plans.map((p) => (
@@ -169,7 +183,8 @@ export default function LeadForm({ products }: Props) {
       <section className="rounded-3xl border border-emerald-500/25 bg-emerald-500/5 p-6">
         <h2 className="mb-4 text-sm font-bold uppercase tracking-wide text-emerald-300">Resumen de tu solicitud</h2>
         <dl className="grid gap-3 text-sm sm:grid-cols-2">
-          <div className="flex justify-between gap-3"><dt className="text-slate-400">Monto del producto</dt><dd className="font-semibold tabular-nums text-slate-100">{fmtUsd(principal)}</dd></div>
+          {isCash && <div className="flex justify-between gap-3"><dt className="text-slate-400">Cantidad</dt><dd className="font-semibold tabular-nums text-slate-100">{quantity}</dd></div>}
+          <div className="flex justify-between gap-3"><dt className="text-slate-400">{isCash ? `Monto del producto (${quantity} × ${fmtUsd(unitPrice)})` : 'Monto del producto'}</dt><dd className="font-semibold tabular-nums text-slate-100">{fmtUsd(principal)}</dd></div>
           <div className="flex justify-between gap-3"><dt className="text-slate-400">Interés ({rate}%)</dt><dd className="font-semibold tabular-nums text-amber-300">{fmtUsd(interest)}</dd></div>
           <div className="flex justify-between gap-3"><dt className="text-slate-400">Abono inicial</dt><dd className="font-semibold tabular-nums text-slate-100">-{fmtUsd(down)}</dd></div>
           <div className="flex justify-between gap-3"><dt className="text-slate-400">Monto de las cuotas</dt><dd className="font-bold tabular-nums text-emerald-300">{fmtUsd(total)}</dd></div>

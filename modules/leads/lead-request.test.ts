@@ -22,6 +22,7 @@ const base = {
 describe('solicitudes públicas de financiamiento', () => {
   it('calcula el estimado con interés simple y abono inicial', () => {
     expect(computeLeadEstimate(product, 4, 200)).toEqual({
+      quantity: 1,
       principal: 1000,
       interestRate: 20,
       interestAmount: 200,
@@ -33,12 +34,46 @@ describe('solicitudes públicas de financiamiento', () => {
     })
   })
 
+  it('calcula el estimado de DINERO multiplicando precio por cantidad', () => {
+    expect(computeLeadEstimate({ ...product, isCash: true, costPrice: 500 }, 4, 100, 3)).toEqual({
+      quantity: 3,
+      principal: 1500,
+      interestRate: 20,
+      interestAmount: 300,
+      totalAmount: 1700,
+      downPayment: 100,
+      financedAmount: 1700,
+      installmentCount: 4,
+      installmentAmount: 425,
+    })
+  })
+
   it('valida y normaliza los campos obligatorios', () => {
     const result = validateLeadRequest(base, [product])
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.value.name).toBe('Ana Pérez')
+    expect(result.value.quantity).toBe(1)
     expect(result.value.downPayment).toBe(200)
+  })
+
+  it('acepta la cantidad de DINERO y valida el abono sobre el total solicitado', () => {
+    const cash = { ...product, isCash: true, costPrice: 500, stock: 5 }
+    const result = validateLeadRequest({ ...base, quantity: 3, downPayment: 1400 }, [cash])
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.value.quantity).toBe(3)
+
+    const tooMuch = validateLeadRequest({ ...base, quantity: 3, downPayment: 1501 }, [cash])
+    expect(tooMuch).toEqual({ ok: false, error: 'El abono inicial no puede superar el monto del producto' })
+  })
+
+  it('rechaza cantidades inválidas o superiores al stock', () => {
+    expect(validateLeadRequest({ ...base, quantity: 0 }, [product]).ok).toBe(false)
+    expect(validateLeadRequest({ ...base, quantity: 4 }, [product])).toEqual({
+      ok: false,
+      error: 'La cantidad supera la disponibilidad del producto',
+    })
   })
 
   it('rechaza un abono mayor al monto del producto', () => {

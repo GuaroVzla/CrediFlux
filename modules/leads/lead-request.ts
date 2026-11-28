@@ -1,9 +1,10 @@
 /**
  * Reglas puras de las solicitudes públicas de financiamiento.
  *
- * El formulario público sólo elige producto, número de cuotas y abono inicial.
- * La frecuencia de pago la define después el administrador al aprobar, por eso
- * no forma parte de la solicitud ni de su estimado.
+ * El formulario público elige producto, cantidad (para productos DINERO),
+ * número de cuotas y abono inicial. La frecuencia de pago la define después el
+ * administrador al aprobar, por eso no forma parte de la solicitud ni de su
+ * estimado.
  */
 
 import { getProductInstallmentPlans } from '@/modules/products/pricing';
@@ -22,6 +23,7 @@ export interface LeadProductLike {
 }
 
 export interface LeadEstimate {
+  quantity: number;
   principal: number;
   interestRate: number;
   interestAmount: number;
@@ -38,6 +40,7 @@ export interface LeadInput {
   phone?: unknown;
   address?: unknown;
   productId?: unknown;
+  quantity?: unknown;
   installmentCount?: unknown;
   downPayment?: unknown;
   notes?: unknown;
@@ -59,20 +62,22 @@ export function activePlans(product: LeadProductLike | null | undefined) {
 
 /**
  * Estimado mostrado al cliente y guardado con la solicitud.
- * Interés simple sobre el precio del producto (misma regla que computeLoanPlan)
- * y abono inicial restado del total a financiar.
+ * Interés simple sobre precio × cantidad (misma regla que computeLoanPlan para
+ * DINERO) y abono inicial restado del total a financiar.
  */
 export function computeLeadEstimate(
   product: LeadProductLike,
   installmentCount: unknown,
   downPayment: unknown,
+  quantity: unknown = 1,
 ): LeadEstimate {
   const plans = activePlans(product);
   const count = Math.trunc(finite(installmentCount));
   const plan = plans.find((p) => p.cuotas === count);
   if (!plan) throw new Error('La cantidad de cuotas no tiene una tasa activa configurada');
 
-  const principal = round2(Math.max(0, finite(product.costPrice)));
+  const qty = Math.max(1, Math.trunc(finite(quantity, 1)));
+  const principal = round2(Math.max(0, finite(product.costPrice)) * qty);
   if (principal <= 0) throw new Error('El producto no tiene un monto base válido');
 
   const down = round2(Math.max(0, finite(downPayment)));
@@ -82,6 +87,7 @@ export function computeLeadEstimate(
   const interestAmount = round2(principal * (interestRate / 100));
   const totalAmount = round2(principal + interestAmount - down);
   return {
+    quantity: qty,
     principal,
     interestRate,
     interestAmount,
@@ -99,6 +105,7 @@ export type ValidatedLead = {
   phone: string;
   address: string;
   productId: string;
+  quantity: number;
   installmentCount: number;
   downPayment: number;
   notes: string;
@@ -127,8 +134,19 @@ export function validateLeadRequest(
 
   const product = products.find((p) => String(p?.id) === productId);
   if (!product) return { ok: false, error: 'El producto seleccionado no está disponible' };
-  if ((Number(product.stock) || 0) <= 0) {
+  const stock = Math.max(0, Math.trunc(finite(product.stock)));
+  if (stock <= 0) {
     return { ok: false, error: 'El producto seleccionado no tiene disponibilidad' };
+  }
+
+  const rawQuantity = input?.quantity === '' || input?.quantity == null
+    ? 1
+    : Math.trunc(finite(input.quantity, -1));
+  if (!Number.isFinite(rawQuantity) || rawQuantity < 1) {
+    return { ok: false, error: 'La cantidad debe ser un número entero positivo' };
+  }
+  if (rawQuantity > stock) {
+    return { ok: false, error: 'La cantidad supera la disponibilidad del producto' };
   }
 
   const count = Math.trunc(finite(input?.installmentCount));
@@ -140,13 +158,13 @@ export function validateLeadRequest(
   if (!Number.isFinite(rawDown) || rawDown < 0) {
     return { ok: false, error: 'El abono inicial debe ser un monto válido' };
   }
-  const principal = round2(Math.max(0, finite(product.costPrice)));
+  const principal = round2(Math.max(0, finite(product.costPrice)) * rawQuantity);
   if (rawDown > principal) {
     return { ok: false, error: 'El abono inicial no puede superar el monto del producto' };
   }
 
   try {
-    computeLeadEstimate(product, count, rawDown);
+    computeLeadEstimate(product, count, rawDown, rawQuantity);
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'No se pudo calcular el estimado' };
   }
@@ -159,6 +177,7 @@ export function validateLeadRequest(
       phone,
       address,
       productId,
+      quantity: rawQuantity,
       installmentCount: count,
       downPayment: round2(rawDown),
       notes,

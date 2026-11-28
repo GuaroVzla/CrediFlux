@@ -56,7 +56,7 @@ export async function POST(request) {
     }
 
     const { value, product } = validated;
-    const estimate = computeLeadEstimate(product, value.installmentCount, value.downPayment);
+    const estimate = computeLeadEstimate(product, value.installmentCount, value.downPayment, value.quantity);
     const now = new Date().toISOString();
     const lead = {
       id: `lead_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`,
@@ -69,7 +69,7 @@ export async function POST(request) {
       address: value.address,
       productId: value.productId,
       productName: String(product.name || ''),
-      quantity: 1,
+      quantity: estimate.quantity,
       downPayment: estimate.downPayment,
       installmentCount: estimate.installmentCount,
       interestRate: estimate.interestRate,
