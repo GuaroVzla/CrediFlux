@@ -4,8 +4,8 @@
 
 ## Estado actual
 - **ID / tarea:** `CREDIFLUX-OPERATING-CAPITAL-KPI-3` (chip "E-commerce" y e-commerce solo aporta pérdidas: `min(0, ganancia neta)`)
-- **Actualizado:** 2026-11-29T11:32:11-04:00 · **Modelo/agente:** Big Pickle (OpenCode)
-- **Estado general:** `completado` (commit y push ejecutados a petición del usuario; sin deploy)
+- **Actualizado:** 2026-11-29T11:52:29-04:00 · **Modelo/agente:** Big Pickle (OpenCode)
+- **Estado general:** `completado` (commit, push y deploy en producción ejecutados a petición del usuario)
 
 ## Plan (pasos atómicos)
 | # | Paso | Estado | Artefacto / resultado |
@@ -16,17 +16,22 @@
 | 4 | Actualizar invariantes, correr `npm test` + `npm run build`, cerrar checkpoint | completado | `npm test`: 40/40 archivos, 292/292 pruebas OK; `npm run build` OK (Next 16.4.6) |
 
 ## Último paso ejecutado / punto exacto de corte
-- KPI ajustado: "Capital operativo disponible" descuenta e-commerce sólo cuando hay pérdida; con utilidad el componente es `$0.00` y el chip se muestra en gris. El usuario pidió commit y push de todo el trabajo pendiente.
+- Deploy verificado en producción: el push de `ec8bc` disparó el deployment de Vercel, el check `Vercel` terminó en `success` y `/api/health` responde `ok: true` en ambos dominios.
+
+## Commit / push / deploy
+- Commit `ec8bc`: `feat: ajustar capital operativo y consolidar flujos pendientes` (31 archivos). Push `d7440..ec8bc  main -> main` OK.
+- Vercel (integración GitHub, proyecto `crediflux-app`): commit `ec8bcb8ce98a22eacf104482cc44802fc36517ce` → deployment `FeAwWc6zBPeV3EWU2wJqwQtqxiWn`, estado `Deployment has completed`.
+- Verificación: `GET https://crediflux-app.vercel.app/` → 200; `/api/health` → `ok: true`, `mode: supabase`, `encryptionAtRest: true`; alias secundario `proyectoricardo.vercel.app` también saludable.
 
 ## Decisiones clave y contexto
 - Fórmula final: `disponible = netCapital − max(0, desembolsos − recuperaciones) − inventario + min(0, Σ ventas USD − Σ compras USD)`.
 - Se mantiene `Σ ventas − Σ compras` (equivalente a `grossNetUSD`), sin restar `assignedCapital` (ya está en `netCapital`; sería doble conteo).
 - Insumos acumulados, sin filtro de período. `netCapital` intacto para ROI y límite de retiros.
 - Etiqueta visible exacta: **E-commerce** (sin "Ganancia"). Colores: rojo con pérdida, gris con 0.
-- No se hicieron cambios en Supabase ni commit/push/deploy.
+- No se hicieron cambios nuevos en Supabase durante el deploy; las migraciones pendientes ya estaban aplicadas previamente.
 
 ## Archivos modificados en esta tarea
 - `modules/capital/operating-capital.ts`, `modules/capital/operating-capital.test.ts`, `app/page.jsx`, `app/page.test.ts`, `AGENT_CHECKPOINT.md`.
 
 ## Próximo paso inmediato (Next Action)
-- Ninguno: tarea cerrada. Si el usuario lo pide: commit/push/deploy u otro ajuste de fórmula.
+- Ninguno: tarea cerrada, pusheada y desplegada. Si el usuario lo pide: otro ajuste de fórmula.
