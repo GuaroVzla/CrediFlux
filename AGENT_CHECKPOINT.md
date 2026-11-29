@@ -3,9 +3,9 @@
 > Reglas completas: `AGENTS.md` → "Checkpoint de ejecución". Archivo conciso; sin logs.
 
 ## Estado actual
-- **ID / tarea:** `CREDIFLUX-PERINSTALLMENT-FIX-1`
-- **Actualizado:** 2026-11-29T00:40:00-04:00 · **Modelo/agente:** Big Pickle (OpenCode)
-- **Estado general:** `completado` (sin commit/publicación solicitados)
+- **ID / tarea:** `CREDIFLUX-PERINSTALLMENT-FIX-1` (incluye commit/push de todas las tareas pendientes)
+- **Actualizado:** 2026-11-29T00:45:00-04:00 · **Modelo/agente:** Big Pickle (OpenCode)
+- **Estado general:** `completado` (commit y push realizados; deploy no solicitado)
 
 ## Plan (pasos atómicos)
 | # | Paso | Estado | Artefacto / resultado |
@@ -26,5 +26,10 @@
 ## Archivos modificados
 - `app/page.jsx`: cálculo de perInstallment condicional por tipo de financiamiento
 
+## Commit / publicación
+- Commit `2b775` en `main`: `fix: flujo de solicitudes, KPI reactivo, montos e inventario` (16 archivos, 393 inserciones / 87 eliminaciones).
+- Push a `https://github.com/GuaroVzla/CrediFlux.git` OK: `aefbd..2b775  main -> main`.
+- Deploy no solicitado.
+
 ## Próximo paso inmediato (Next Action)
-- Ninguno: tarea cerrada. Si se solicita commit/deploy, crear un ID de tarea nuevo.
+- Ninguno: tarea cerrada y publicada en `main`. Si se solicita deploy o una corrección nueva, crear un ID de tarea nuevo.
