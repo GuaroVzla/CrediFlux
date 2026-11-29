@@ -2,6 +2,14 @@
 
 import { useMemo, useState } from 'react';
 import { fmtUsd } from '@/shared/lib/format';
+import {
+  DNI_ERROR,
+  PHONE_ERROR,
+  formatDni,
+  formatPhone,
+  isValidDni,
+  isValidPhone,
+} from '@/shared/lib/contact-masks.js';
 
 export type PublicLeadPlan = { cuotas: number; rate: number; total: number };
 export type PublicLeadProduct = {
@@ -22,9 +30,13 @@ function round2(value: number): number {
 }
 
 export default function LeadForm({ products, refToken = '' }: Props) {
+  const initialCashAmount = products.find((p) => p.isCash && p.costPrice > 0)?.costPrice;
   const [form, setForm] = useState({
-    name: '', dni: '', phone: '', address: '',
-    productId: products[0]?.id || '', quantity: '1', installmentCount: '', downPayment: '',
+    name: '', dni: 'V-', phone: '', address: '',
+    productId: products[0]?.id || '',
+    quantity: '1',
+    amount: initialCashAmount ? String(initialCashAmount) : '',
+    installmentCount: '', downPayment: '',
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -39,9 +51,12 @@ export default function LeadForm({ products, refToken = '' }: Props) {
   const plan = plans.find((p) => p.cuotas === count) || null;
   const isCash = Boolean(product?.isCash);
   const stock = Math.max(1, Math.trunc(Number(product?.stock) || 1));
-  const quantity = Math.max(1, Math.trunc(Number(form.quantity)) || 1);
+  const quantity = isCash ? 1 : Math.max(1, Math.trunc(Number(form.quantity)) || 1);
   const unitPrice = Number(product?.costPrice) || 0;
-  const principal = round2(unitPrice * quantity);
+  // DINERO: el solicitante captura libremente el monto; no hay stock que lo limite.
+  const rawAmount = Number(form.amount);
+  const amount = Number.isFinite(rawAmount) && rawAmount > 0 ? round2(rawAmount) : 0;
+  const principal = isCash ? amount : round2(unitPrice * quantity);
   const rate = Number(plan?.rate) || 0;
 
   // DINERO: la tasa es por período, por eso el interés por cuota se multiplica
@@ -64,6 +79,14 @@ export default function LeadForm({ products, refToken = '' }: Props) {
       setError('Completa nombre, cédula, teléfono y dirección.');
       return;
     }
+    if (!isValidDni(form.dni)) {
+      setError(DNI_ERROR);
+      return;
+    }
+    if (!isValidPhone(form.phone)) {
+      setError(PHONE_ERROR);
+      return;
+    }
     if (!product) {
       setError('Selecciona un producto disponible.');
       return;
@@ -72,7 +95,11 @@ export default function LeadForm({ products, refToken = '' }: Props) {
       setError('Selecciona una cantidad de cuotas con tasa activa.');
       return;
     }
-    if (quantity < 1 || quantity > stock) {
+    if (isCash && !(principal > 0)) {
+      setError('Ingresa un monto a financiar mayor a cero.');
+      return;
+    }
+    if (!isCash && (quantity < 1 || quantity > stock)) {
       setError(`La cantidad debe estar entre 1 y ${stock}.`);
       return;
     }
@@ -93,6 +120,7 @@ export default function LeadForm({ products, refToken = '' }: Props) {
           address: form.address,
           productId: form.productId,
           quantity,
+          ...(isCash ? { requestedAmount: principal } : {}),
           installmentCount: count,
           downPayment: down,
           ...(refToken ? { ref: refToken } : {}),
@@ -122,6 +150,7 @@ export default function LeadForm({ products, refToken = '' }: Props) {
               productId: form.productId,
               productName: product?.name || 'Producto',
               quantity,
+              principal,
               interestRate: Number(plan?.rate) || 0,
               installmentCount: count,
               totalAmount: total,
@@ -157,7 +186,7 @@ export default function LeadForm({ products, refToken = '' }: Props) {
       <section className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-6 text-center">
         <h2 className="text-base font-bold text-amber-300">Sin productos disponibles</h2>
         <p className="mt-1.5 text-xs text-slate-300 sm:text-sm">
-          No hay productos con existencia y planes de cuotas activos en este momento. Intenta más tarde.
+          No hay productos activos con planes de cuotas configurados en este momento. Intenta más tarde.
         </p>
       </section>
     );
@@ -177,10 +206,10 @@ export default function LeadForm({ products, refToken = '' }: Props) {
             <input className={field} value={form.name} onChange={(e) => patch('name', e.target.value)} required autoComplete="name" placeholder="Nombre y apellidos" />
           </label>
           <label className={label}>Cédula *
-            <input className={field} value={form.dni} onChange={(e) => patch('dni', e.target.value)} required placeholder="V-12.345.678" />
+            <input className={field} value={form.dni} onChange={(e) => patch('dni', formatDni(e.target.value))} required inputMode="numeric" maxLength={12} placeholder="V-19.123.456" />
           </label>
           <label className={label}>Teléfono *
-            <input className={field} type="tel" value={form.phone} onChange={(e) => patch('phone', e.target.value)} required autoComplete="tel" placeholder="0412-1234567" />
+            <input className={field} type="tel" value={form.phone} onChange={(e) => patch('phone', formatPhone(e.target.value))} required inputMode="numeric" maxLength={12} autoComplete="tel" placeholder="0412-1234567" />
           </label>
           <label className={label}>Dirección *
             <input className={field} value={form.address} onChange={(e) => patch('address', e.target.value)} required autoComplete="street-address" placeholder="Ciudad, urbanización, casa/apto" />
@@ -195,18 +224,27 @@ export default function LeadForm({ products, refToken = '' }: Props) {
             <select className={field} value={form.productId} onChange={(e) => {
               const next = products.find((p) => p.id === e.target.value);
               patch('productId', e.target.value);
-              setForm((prev) => ({ ...prev, productId: e.target.value, quantity: '1', installmentCount: String(next?.plans[0]?.cuotas || ''), downPayment: '' }));
+              setForm((prev) => ({
+                ...prev,
+                productId: e.target.value,
+                quantity: '1',
+                amount: next?.isCash && next.costPrice > 0 ? String(next.costPrice) : '',
+                installmentCount: String(next?.plans[0]?.cuotas || ''),
+                downPayment: '',
+              }));
             }} required>
               {products.map((p) => (
-                <option key={p.id} value={p.id}>{p.name} — {fmtUsd(p.costPrice)} (stock {p.stock})</option>
+                <option key={p.id} value={p.id}>
+                  {p.name} — {p.isCash ? 'Monto libre' : `${fmtUsd(p.costPrice)} (stock ${p.stock})`}
+                </option>
               ))}
             </select>
           </label>
-          {isCash && (
-            <label className={label}>Cantidad *
-              <input className={field} type="number" min="1" max={stock} step="1" value={form.quantity} onChange={(e) => patch('quantity', e.target.value)} required />
+          {isCash ? (
+            <label className={label}>Monto a financiar ($) *
+              <input className={field} type="number" min="0.01" step="0.01" value={form.amount} onChange={(e) => patch('amount', e.target.value)} placeholder="0.00" required />
             </label>
-          )}
+          ) : null}
           <label className={label}>Cantidad de cuotas *
             <select className={field} value={form.installmentCount || (plans[0]?.cuotas ?? '')} onChange={(e) => patch('installmentCount', e.target.value)} required>
               {plans.map((p) => (

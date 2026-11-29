@@ -65,18 +65,18 @@ describe('LeadForm', () => {
     expect(screen.getByText('-$200.00')).toBeInTheDocument()
   })
 
-  it('muestra el campo Cantidad y recalcula el resumen para productos DINERO', () => {
+  it('muestra el campo Monto a financiar y recalcula el resumen para DINERO', () => {
     render(<LeadForm products={cashProducts} />)
 
-    const quantityInput = screen.getByLabelText('Cantidad *')
-    expect(quantityInput).toBeInTheDocument()
-    fireEvent.change(quantityInput, { target: { value: '3' } })
+    const amountInput = screen.getByLabelText('Monto a financiar ($) *')
+    expect(amountInput).toBeInTheDocument()
+    expect(screen.queryByLabelText('Cantidad *')).not.toBeInTheDocument()
+    fireEvent.change(amountInput, { target: { value: '3000' } })
     fireEvent.change(screen.getByLabelText(/Cantidad de cuotas/), { target: { value: '4' } })
 
     expect(screen.getByText('$3,000.00')).toBeInTheDocument()
     expect(screen.getByText('$600.00')).toBeInTheDocument()
     expect(screen.getByText('$5,400.00')).toBeInTheDocument()
-    expect(screen.queryByText('Cantidad')).not.toBeInTheDocument()
     expect(screen.queryByText(/Cuota estimada/)).not.toBeInTheDocument()
   })
 
@@ -104,14 +104,14 @@ describe('LeadForm', () => {
     expect(screen.queryByLabelText('Cantidad *')).not.toBeInTheDocument()
   })
 
-  it('envía la cantidad solicitada de DINERO', async () => {
+  it('envía el monto libre solicitado de DINERO', async () => {
     render(<LeadForm products={cashProducts} />)
 
     fireEvent.change(screen.getByLabelText(/Nombre completo/), { target: { value: 'Ana Pérez' } })
-    fireEvent.change(screen.getByLabelText(/Cédula/), { target: { value: 'V-123' } })
-    fireEvent.change(screen.getByLabelText(/Teléfono/), { target: { value: '0412-123' } })
+    fireEvent.change(screen.getByLabelText(/Cédula/), { target: { value: 'V-12.345.678' } })
+    fireEvent.change(screen.getByLabelText(/Teléfono/), { target: { value: '0412-1234567' } })
     fireEvent.change(screen.getByLabelText(/Dirección/), { target: { value: 'Caracas' } })
-    fireEvent.change(screen.getByLabelText('Cantidad *'), { target: { value: '2' } })
+    fireEvent.change(screen.getByLabelText('Monto a financiar ($) *'), { target: { value: '2000' } })
     fireEvent.click(screen.getByRole('button', { name: /Enviar solicitud/ }))
 
     await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/lead-requests', expect.objectContaining({
@@ -119,15 +119,50 @@ describe('LeadForm', () => {
     })))
 
     const body = JSON.parse((fetch as any).mock.calls[0][1].body)
-    expect(body).toMatchObject({ productId: 'prod_cash', quantity: 2 })
+    expect(body).toMatchObject({ productId: 'prod_cash', quantity: 1, requestedAmount: 2000 })
+  })
+
+  it('formatea cédula y teléfono en tiempo real y bloquea caracteres inválidos', () => {
+    render(<LeadForm products={products} />)
+    const dniInput = screen.getByLabelText(/Cédula/) as HTMLInputElement
+    const phoneInput = screen.getByLabelText(/Teléfono/) as HTMLInputElement
+
+    expect(dniInput.value).toBe('V-')
+    fireEvent.change(dniInput, { target: { value: '19123456abc' } })
+    expect(dniInput.value).toBe('V-19.123.456')
+
+    fireEvent.change(phoneInput, { target: { value: '0412abc1234567' } })
+    expect(phoneInput.value).toBe('0412-1234567')
+
+    fireEvent.change(dniInput, { target: { value: '' } })
+    expect(dniInput.value).toBe('V-')
+  })
+
+  it('rechaza contactos incompletos antes de enviar la solicitud', async () => {
+    render(<LeadForm products={products} />)
+
+    fireEvent.change(screen.getByLabelText(/Nombre completo/), { target: { value: 'Ana Pérez' } })
+    fireEvent.change(screen.getByLabelText(/Cédula/), { target: { value: 'V-123' } })
+    fireEvent.change(screen.getByLabelText(/Teléfono/), { target: { value: '0412-123' } })
+    fireEvent.change(screen.getByLabelText(/Dirección/), { target: { value: 'Caracas' } })
+    fireEvent.click(screen.getByRole('button', { name: /Enviar solicitud/ }))
+
+    expect(screen.getByText(/7 y 9 dígitos/)).toBeInTheDocument()
+    expect(fetch).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText(/Cédula/), { target: { value: 'V-12.345.678' } })
+    fireEvent.click(screen.getByRole('button', { name: /Enviar solicitud/ }))
+
+    expect(screen.getByText(/11 dígitos/)).toBeInTheDocument()
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it('envía el token del enlace cuando el formulario se abre desde un link único', async () => {
     render(<LeadForm products={products} refToken="cf1.payload.signature" />)
 
     fireEvent.change(screen.getByLabelText(/Nombre completo/), { target: { value: 'Ana Pérez' } })
-    fireEvent.change(screen.getByLabelText(/Cédula/), { target: { value: 'V-123' } })
-    fireEvent.change(screen.getByLabelText(/Teléfono/), { target: { value: '0412-123' } })
+    fireEvent.change(screen.getByLabelText(/Cédula/), { target: { value: 'V-12.345.678' } })
+    fireEvent.change(screen.getByLabelText(/Teléfono/), { target: { value: '0412-1234567' } })
     fireEvent.change(screen.getByLabelText(/Dirección/), { target: { value: 'Caracas' } })
     fireEvent.click(screen.getByRole('button', { name: /Enviar solicitud/ }))
 
@@ -140,8 +175,8 @@ describe('LeadForm', () => {
     render(<LeadForm products={products} />)
 
     fireEvent.change(screen.getByLabelText(/Nombre completo/), { target: { value: 'Ana Pérez' } })
-    fireEvent.change(screen.getByLabelText(/Cédula/), { target: { value: 'V-123' } })
-    fireEvent.change(screen.getByLabelText(/Teléfono/), { target: { value: '0412-123' } })
+    fireEvent.change(screen.getByLabelText(/Cédula/), { target: { value: 'V-12.345.678' } })
+    fireEvent.change(screen.getByLabelText(/Teléfono/), { target: { value: '0412-1234567' } })
     fireEvent.change(screen.getByLabelText(/Dirección/), { target: { value: 'Caracas' } })
     fireEvent.change(screen.getByLabelText(/Abono inicial/), { target: { value: '100' } })
     fireEvent.click(screen.getByRole('button', { name: /Enviar solicitud/ }))
@@ -153,14 +188,30 @@ describe('LeadForm', () => {
     const body = JSON.parse((fetch as any).mock.calls[0][1].body)
     expect(body).toMatchObject({
       name: 'Ana Pérez',
-      dni: 'V-123',
-      phone: '0412-123',
+      dni: 'V-12.345.678',
+      phone: '0412-1234567',
       address: 'Caracas',
       productId: 'prod_1',
       installmentCount: 2,
       downPayment: 100,
     })
     expect(await screen.findByText('¡Solicitud enviada!')).toBeInTheDocument()
+  })
+
+  it('no muestra ni valida stock para DINERO en efectivo', async () => {
+    render(<LeadForm products={[{ ...cashProducts[0], stock: 0 }]} />)
+
+    expect(screen.queryByText(/stock 0/)).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText(/Nombre completo/), { target: { value: 'Ana Pérez' } })
+    fireEvent.change(screen.getByLabelText(/Cédula/), { target: { value: 'V-12.345.678' } })
+    fireEvent.change(screen.getByLabelText(/Teléfono/), { target: { value: '0412-1234567' } })
+    fireEvent.change(screen.getByLabelText(/Dirección/), { target: { value: 'Caracas' } })
+    fireEvent.change(screen.getByLabelText('Monto a financiar ($) *'), { target: { value: '500' } })
+    fireEvent.click(screen.getByRole('button', { name: /Enviar solicitud/ }))
+
+    await waitFor(() => expect(fetch).toHaveBeenCalled())
+    const body = JSON.parse((fetch as any).mock.calls[0][1].body)
+    expect(body.requestedAmount).toBe(500)
   })
 
   it('muestra un estado vacío cuando no hay productos disponibles', () => {

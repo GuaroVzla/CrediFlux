@@ -21,6 +21,51 @@ export type Database = {
   }
   public: {
     Tables: {
+      admin_ocr_settings: {
+        Row: {
+          ai_auto_assign_enabled: boolean
+          ai_provider: string | null
+          ai_routing_rules: Json
+          created_at: string
+          id: string
+          ocr_api_keys: Json
+          ocr_confidence_min: number
+          ocr_endpoints: Json
+          ocr_models: Json
+          ocr_thresholds: Json
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          ai_auto_assign_enabled?: boolean
+          ai_provider?: string | null
+          ai_routing_rules?: Json
+          created_at?: string
+          id?: string
+          ocr_api_keys?: Json
+          ocr_confidence_min?: number
+          ocr_endpoints?: Json
+          ocr_models?: Json
+          ocr_thresholds?: Json
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          ai_auto_assign_enabled?: boolean
+          ai_provider?: string | null
+          ai_routing_rules?: Json
+          created_at?: string
+          id?: string
+          ocr_api_keys?: Json
+          ocr_confidence_min?: number
+          ocr_endpoints?: Json
+          ocr_models?: Json
+          ocr_thresholds?: Json
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: []
+      }
       audit_logs: {
         Row: {
           action: string
@@ -298,6 +343,87 @@ export type Database = {
           raw?: Json
           sell_rate?: number | null
           source?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      lead_requests: {
+        Row: {
+          address: string | null
+          client_id: string | null
+          created_at: string
+          decided_at: string | null
+          decided_by: string | null
+          dni: string
+          down_payment: number
+          estimated_installment: number
+          estimated_total: number
+          id: string
+          installment_count: number
+          interest_rate: number
+          loan_id: string | null
+          metadata: Json
+          name: string
+          notes: string | null
+          phone: string | null
+          principal: number
+          product_id: string | null
+          product_name: string | null
+          quantity: number
+          status: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          address?: string | null
+          client_id?: string | null
+          created_at?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          dni: string
+          down_payment?: number
+          estimated_installment?: number
+          estimated_total?: number
+          id?: string
+          installment_count: number
+          interest_rate?: number
+          loan_id?: string | null
+          metadata?: Json
+          name: string
+          notes?: string | null
+          phone?: string | null
+          principal?: number
+          product_id?: string | null
+          product_name?: string | null
+          quantity?: number
+          status?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          address?: string | null
+          client_id?: string | null
+          created_at?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          dni?: string
+          down_payment?: number
+          estimated_installment?: number
+          estimated_total?: number
+          id?: string
+          installment_count?: number
+          interest_rate?: number
+          loan_id?: string | null
+          metadata?: Json
+          name?: string
+          notes?: string | null
+          phone?: string | null
+          principal?: number
+          product_id?: string | null
+          product_name?: string | null
+          quantity?: number
+          status?: string
           updated_at?: string
           user_id?: string
         }
@@ -588,6 +714,9 @@ export type Database = {
           cost_price: number
           created_at: string
           id: string
+          installment_rates: Json
+          is_active: boolean
+          is_cash: boolean
           manual_sale_price: boolean
           metadata: Json
           name: string
@@ -603,6 +732,9 @@ export type Database = {
           cost_price?: number
           created_at?: string
           id?: string
+          installment_rates?: Json
+          is_active?: boolean
+          is_cash?: boolean
           manual_sale_price?: boolean
           metadata?: Json
           name: string
@@ -618,6 +750,9 @@ export type Database = {
           cost_price?: number
           created_at?: string
           id?: string
+          installment_rates?: Json
+          is_active?: boolean
+          is_cash?: boolean
           manual_sale_price?: boolean
           metadata?: Json
           name?: string
@@ -789,51 +924,6 @@ export type Database = {
         }
         Relationships: []
       }
-      admin_ocr_settings: {
-        Row: {
-          ai_auto_assign_enabled: boolean
-          ai_provider: string | null
-          ai_routing_rules: Json
-          created_at: string
-          id: string
-          ocr_api_keys: Json
-          ocr_confidence_min: number
-          ocr_endpoints: Json
-          ocr_models: Json
-          ocr_thresholds: Json
-          updated_at: string
-          updated_by: string | null
-        }
-        Insert: {
-          ai_auto_assign_enabled?: boolean
-          ai_provider?: string | null
-          ai_routing_rules?: Json
-          created_at?: string
-          id?: string
-          ocr_api_keys?: Json
-          ocr_confidence_min?: number
-          ocr_endpoints?: Json
-          ocr_models?: Json
-          ocr_thresholds?: Json
-          updated_at?: string
-          updated_by?: string | null
-        }
-        Update: {
-          ai_auto_assign_enabled?: boolean
-          ai_provider?: string | null
-          ai_routing_rules?: Json
-          created_at?: string
-          id?: string
-          ocr_api_keys?: Json
-          ocr_confidence_min?: number
-          ocr_endpoints?: Json
-          ocr_models?: Json
-          ocr_thresholds?: Json
-          updated_at?: string
-          updated_by?: string | null
-        }
-        Relationships: []
-      }
       user_settings: {
         Row: {
           ai_auto_assign_enabled: boolean
@@ -899,57 +989,58 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      admin_export_system_backup: { Args: never; Returns: Json }
+      admin_import_system_backup: {
+        Args: { p_dry_run?: boolean; p_payload: Json }
+        Returns: Json
+      }
+      admin_purge_user_system_data: {
+        Args: {
+          p_capital_ids?: string[]
+          p_client_ids?: string[]
+          p_ecommerce_ids?: string[]
+          p_loan_ids?: string[]
+          p_payment_ids?: string[]
+          p_product_ids?: string[]
+          p_reset_capital?: boolean
+          p_target_user_id: string
+        }
+        Returns: Json
+      }
+      admin_system_backup_role_ok: { Args: never; Returns: boolean }
       is_admin: { Args: never; Returns: boolean }
       normalize_dni: { Args: { value: string }; Returns: string }
-      update_loan_plan: {
-        Args: {
-          p_loan_id: string
-          p_user_id: string
-          p_interest_rate: number
-          p_interest_mode: string
-          p_interest_amount: number
-          p_total_amount: number
-          p_installment_count: number
-          p_installment_amount: number
-          p_frequency: string
-          p_start_date: string
-          p_status: string
-          p_installments: Json
-        }
-        Returns: undefined
-      }
       register_loan_abono: {
         Args: {
-          p_loan_id: string
-          p_user_id: string
           p_amount: number
-          p_payment_date: string
-          p_method: string | null
-          p_reference: string | null
-          p_notes: string | null
-          p_amount_bs: number | null
-          p_bcv_rate: number | null
+          p_amount_bs: number
+          p_bcv_rate: number
           p_installments: Json
+          p_loan_id: string
+          p_method: string
+          p_notes: string
+          p_payment_date: string
+          p_reference: string
+          p_user_id: string
         }
-        Returns: {
-          paymentId: string
-          appliedAmount: number
-          currentBalance: number
-          newBalance: number
-          remainingInstallments: number
-          settledInstallments: number
-          partialInstallment: { number: number; remaining: number } | null
-          installmentAmount: number
-          settled: boolean
-          status: string
-          totalAmount: number
-          totalInstallments: number
-          coveredInstallments: number
-          remainingEquivalent: number
-          collectedAmount: number
-          pendingAmount: number
-          progressPercent: number
+        Returns: Json
+      }
+      update_loan_plan: {
+        Args: {
+          p_frequency: string
+          p_installment_amount: number
+          p_installment_count: number
+          p_installments: Json
+          p_interest_amount: number
+          p_interest_mode: string
+          p_interest_rate: number
+          p_loan_id: string
+          p_start_date: string
+          p_status: string
+          p_total_amount: number
+          p_user_id: string
         }
+        Returns: undefined
       }
     }
     Enums: {

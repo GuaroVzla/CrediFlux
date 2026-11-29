@@ -33,7 +33,7 @@ export async function POST(request) {
     }
 
     const body = await request.json();
-    const { id, name, category, costPrice, salePrice, stock, profitMarginPercent, manualSalePrice, installmentRates, isCash } = body;
+    const { id, name, category, costPrice, salePrice, stock, profitMarginPercent, manualSalePrice, installmentRates, isCash, isActive } = body;
 
     if (!name || !String(name).trim()) {
       return NextResponse.json({ success: false, error: 'El nombre del producto es obligatorio' }, { status: 400 });
@@ -98,6 +98,7 @@ export async function POST(request) {
         profitMarginPercent: margin,
         manualSalePrice: isManual,
         stock: Number.isFinite(Number(stock)) ? Number(stock) : (prev.stock || 0),
+        isActive: isActive !== undefined ? Boolean(isActive) : (prev.isActive !== false),
         installmentRates: normalizeInstallmentRates(installmentRates, prev.installmentRates),
       };
       await saveStateForRequest(request, db);
@@ -127,6 +128,7 @@ export async function POST(request) {
         profitMarginPercent: margin,
         manualSalePrice: isManual,
         stock: Number.isFinite(Number(stock)) ? Number(stock) : 0,
+        isActive: isActive !== undefined ? Boolean(isActive) : true,
         installmentRates: normalizeInstallmentRates(installmentRates),
         createdAt: new Date().toISOString()
       };

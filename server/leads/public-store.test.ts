@@ -12,6 +12,9 @@ vi.mock('@/server/persistence/persistence.js', () => ({
   saveAppStateWithResult: mocks.saveAppStateWithResult,
 }))
 vi.mock('@/modules/products/pricing', () => ({
+  isCashProduct: (product: any) => Boolean(product?.isCash)
+    || String(product?.category || '').toLowerCase() === 'efectivo'
+    || /\befectivo\b/i.test(String(product?.name || '')),
   getProductInstallmentPlans: (product: any) =>
     Object.entries(product?.installmentRates || {})
       .map(([cuotas, rate]) => ({ cuotas: Number(cuotas), rate: Number(rate) }))
@@ -20,7 +23,7 @@ vi.mock('@/modules/products/pricing', () => ({
 
 import { getPublicLeadCatalog, insertPublicLead } from './public-store'
 
-const product = (id: string, userId: string) => ({
+const product = (id: string, userId: string): Record<string, any> => ({
   id,
   userId,
   name: `Producto ${id}`,
@@ -53,6 +56,29 @@ describe('catálogo público por enlace', () => {
     const catalog = await getPublicLeadCatalog()
     expect(catalog.ownerId).toBe('usr_1')
     expect(catalog.products.map((p) => p.id)).toEqual(['p1', 'p2'])
+  })
+
+  it('ofrece efectivo con stock 0 mientras el switch esté Activo', async () => {
+    const current = state()
+    current.products = [
+      { ...product('cash', 'usr_1'), name: 'Dinero en efectivo', isCash: true, stock: 0 },
+    ]
+    mocks.getAppState.mockResolvedValue(current)
+
+    const catalog = await getPublicLeadCatalog({ ownerId: 'usr_1' })
+    expect(catalog.products.map((p) => p.id)).toEqual(['cash'])
+    expect(catalog.products[0]).toMatchObject({ isCash: true, isActive: true })
+  })
+
+  it('excluye el efectivo Inactivo aunque tenga stock', async () => {
+    const current = state()
+    current.products = [
+      { ...product('cash', 'usr_1'), isCash: true, stock: 5, isActive: false },
+    ]
+    mocks.getAppState.mockResolvedValue(current)
+
+    const catalog = await getPublicLeadCatalog({ ownerId: 'usr_1' })
+    expect(catalog.products).toEqual([])
   })
 
   it('rechaza un enlace que no pertenece a ningún usuario', async () => {

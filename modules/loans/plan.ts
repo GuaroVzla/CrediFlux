@@ -215,8 +215,8 @@ export function computeLoanPlan(input: LoanPlanInput): LoanPlanResult {
   } else {
     principal = round2(Math.max(0, finiteNumber(input.manualPrincipal, 0)));
     // El producto/concepto DINERO también es un ítem de catálogo: se conserva
-    // en el préstamo para poder descontar su stock. El monto sigue siendo el
-    // que el usuario capturó (`manualPrincipal`).
+    // en el préstamo como referencia, pero no valida ni descuenta stock. El
+    // monto sigue siendo el que el usuario capturó (`manualPrincipal`).
     const cashItems = Array.isArray(input.items) ? input.items : [];
     if (cashItems.length > 0) {
       items = groupItems(cashItems);

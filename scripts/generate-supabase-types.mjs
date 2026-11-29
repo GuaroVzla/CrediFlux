@@ -47,6 +47,7 @@ export type CapitalCurrency = 'USD' | 'USDT' | 'VES';
 type RowOf<T extends keyof Database['public']['Tables']> = Database['public']['Tables'][T]['Row'];
 
 export type ProfileRow = RowOf<'profiles'>;
+export type AdminOcrSettingRow = RowOf<'admin_ocr_settings'>;
 export type UserSettingRow = RowOf<'user_settings'>;
 export type TrustLevelConfigRow = RowOf<'trust_level_configs'>;
 export type ClientRow = RowOf<'clients'>;

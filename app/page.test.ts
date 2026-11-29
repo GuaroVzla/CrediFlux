@@ -72,13 +72,108 @@ describe('M-009: page.jsx — invariantes de paginación y sesión', () => {
     expect(loanCreateModalSource).toContain('sm:grid-cols-2')
   })
 
-  it('envía el producto DINERO al registrar y oculta los productos sin stock', () => {
-    // El alta no excluye los ítems de dinero: su stock se descuenta igual que
-    // el de cualquier producto físico y la tabla se refresca después del POST.
+  it('envía el producto DINERO al registrar y mantiene visible el efectivo sin stock', () => {
+    // El dinero no descuenta inventario; se conserva en el contrato como ítem
+    // de catálogo y la tabla sigue mostrándolo aunque su stock sea 0.
     expect(source).toContain('productId: productItems[0]?.productId || null')
     expect(source).toContain('items: productItems.map(item => ({ productId: item.productId')
-    expect(source).toContain('const availableProducts = products.filter(p => (Number(p.stock) || 0) > 0)')
+    expect(source).toContain('isCashProduct(p) || (Number(p.stock) || 0) > 0')
+    // El catálogo del modal de nuevo financiamiento incluye el efectivo sin stock.
+    expect(source).toMatch(/const availableProducts = \(products \|\| \[\]\)\.filter\(p =>\s*isCashProduct\(p\)\s*\|\| \(Number\(p\.stock\) \|\| 0\) > 0\s*\|\| productItems\.some/)
     expect(source).toContain('fetchAllData();')
+  })
+
+  it('expone tipo y disponibilidad como controles independientes y guarda ambos estados', () => {
+    expect(source).toContain('handleToggleProductActive')
+    expect(source).toContain('role="switch"')
+    expect(source).toContain('name="isActive"')
+    expect(source).toContain('isActive: productFormIsActive,')
+    expect(source).toContain('isCash: productFormIsCash,')
+    expect(source).toContain('setProductFormIsActive(productModal.data?.isActive !== false)')
+    expect(source).toContain('setProductFormIsCash(isCashProduct(productModal.data))')
+    expect(source).not.toContain('defaultChecked={productModal.data?.isActive !== false}')
+    expect(source).not.toContain('isActive: fd.get(\'isActive\') === \'on\'')
+    expect(source).toContain('Sin inventario')
+  })
+
+  it('usa un selector de tipo de producto y un monto sugerido opcional en efectivo', () => {
+    expect(source).toContain('role="radiogroup" aria-label="Tipo de producto"')
+    expect(source).toContain('type="radio"')
+    expect(source).toContain('name="isCash"')
+    expect(source).toContain('Producto físico')
+    expect(source).toContain('Dinero en efectivo')
+    expect(source).toContain('Monto libre, sin stock')
+    expect(source).toContain('Monto base sugerido ($) (opcional)')
+    expect(source).toContain('required={!productFormIsCash}')
+    expect(source).toContain('configura al menos una tasa de interés')
+  })
+
+  it('usa una tabla de productos compacta con columnas fijas y estados vacíos/de carga', () => {
+    expect(source).toContain('w-full min-w-[880px] table-fixed text-left text-xs')
+    expect(source).toContain('text-[10px] font-bold uppercase tracking-wide')
+    expect(source).toContain('truncate text-xs font-semibold leading-tight')
+    expect(source).toContain('tabular-nums')
+    expect(source).toContain('+{hiddenPlans}')
+    expect(source).toContain('product-skeleton-')
+    expect(source).toContain('colSpan={7}')
+    expect(source).toContain('hover:bg-slate-800/40')
+    expect(source).toContain('hover:bg-slate-50')
+  })
+
+  it('muestra solo la fecha de alta en la columna REGISTRO y elimina notas del registro de cliente', () => {
+    expect(source).toContain('Fecha de alta')
+    expect(source).toContain('formatClientDate(client.createdAt)')
+    expect(source).not.toContain('Alta / Notas')
+    expect(source).not.toContain('client.notes')
+    expect(source).not.toContain('client-notes')
+    expect(source).not.toContain('Notas / Observaciones')
+    expect(source).not.toContain("notes: fd.get('notes')")
+  })
+
+  it('evita solicitudes fantasma en el KPI al recibir un evento de creación', () => {
+    expect(source).toContain("event.data?.type === 'lead-created'")
+    expect(source).toContain('const incomingId = String(event.data.lead.id || \'\')')
+    expect(source).toContain('prev.some(l => String(l.id) === incomingId)')
+    expect(source).toContain('handleLeadDecision(lead, \'approve\')')
+    expect(source).toContain("body: JSON.stringify({ id: lead.id, decision, dni: lead.dni })")
+  })
+
+  it('aplica las máscaras de cédula y teléfono en el registro de clientes', () => {
+    expect(source).toContain("import { formatDni, formatPhone } from '@/shared/lib/contact-masks.js'")
+    expect(source).toContain('defaultValue={formatDni(clientModal.data?.dni || \'\')}')
+    expect(source).toContain('onChange={(e) => { e.target.value = formatDni(e.target.value); }}')
+    expect(source).toContain('defaultValue={formatPhone(clientModal.data?.phone || \'\')}')
+    expect(source).toContain('onChange={(e) => { e.target.value = formatPhone(e.target.value); }}')
+    expect(source).toContain('{formatDni(client.dni)}')
+    expect(source).toContain('client.phone ? formatPhone(client.phone) : \'No registrado\'')
+  })
+
+  it('calcula el capital operativo como caja disponible sin reemplazar el patrimonio', () => {
+    expect(source).toContain("import { computeOperatingCapital } from '@/modules/capital/operating-capital'")
+    expect(source).toContain('const desembolsosPrestamosUsd = (loans || [])')
+    expect(source).toContain('const recuperacionesCapitalUsd = (payments || [])')
+    expect(source).toContain('const inventarioUsd = (products || [])')
+    expect(source).toContain('const comprasEcomAcumuladasUsd = (ecommerceData.transactions || [])')
+    expect(source).toContain('const ventasEcomAcumuladasUsd = (ecommerceData.transactions || [])')
+    expect(source).toContain('const gananciaEcomAcumuladaUsd = ventasEcomAcumuladasUsd - comprasEcomAcumuladasUsd')
+    expect(source).toContain('const operatingCapital = computeOperatingCapital({')
+    expect(source).toContain('netCapital: capitalSummary.netCapital,')
+    expect(source).toContain('disbursedLoans: desembolsosPrestamosUsd,')
+    expect(source).toContain('recoveredPrincipal: recuperacionesCapitalUsd,')
+    expect(source).toContain('inventoryCost: inventarioUsd,')
+    expect(source).toContain('ecommerceNetProfit: gananciaEcomAcumuladaUsd,')
+
+    expect(source).toContain('Capital operativo disponible')
+    expect(source).toContain('fmtUsd(operatingCapital.available)')
+    expect(source).toContain('El helper se encarga de tomar sólo la parte negativa (pérdidas).')
+    expect(source).toContain('Patrimonio − préstamos − inventario · e-commerce solo si hay pérdida')
+    expect(source).toContain('E-commerce {fmtUsd(operatingCapital.ecommerceNetProfit)}')
+    expect(source).not.toContain('Ganancia e-commerce')
+    expect(source).toContain('Préstamos {fmtUsd(operatingCapital.capitalInLoans)}')
+
+    // El capital invertido neto se conserva para ROI y para el tope de retiros.
+    expect(source).toContain('const roiGlobal = capitalSummary.netCapital > 0')
+    expect(source).toContain('Máximo retirable: <strong>{fmtUsd(capitalSummary.netCapital)}</strong>')
   })
 
   it('muestra los abonos a capital de DINERO en el cronograma de pagos realizados', () => {

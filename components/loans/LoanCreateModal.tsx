@@ -2,7 +2,7 @@
 
 import type { FormEvent } from 'react';
 import { Calendar, Coins, Plus, RefreshCw, X } from 'lucide-react';
-import { getProductInstallmentPlans } from '@/modules/products/pricing.js';
+import { getProductInstallmentPlans, isCashProduct } from '@/modules/products/pricing.js';
 import type { LoanEditDraft, LoanEditItem, LoanEditTheme } from './LoanEditModal';
 
 export interface LoanCreateDraft extends LoanEditDraft {
@@ -78,9 +78,13 @@ export default function LoanCreateModal({
 }: LoanCreateModalProps) {
   const controlCls = `w-full min-w-0 rounded-lg border px-2.5 py-1.5 text-xs leading-5 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${theme.field}`;
   const numberCls = `${controlCls} font-bold tabular-nums`;
-  const inStockProducts = availableProducts.filter((p) => (Number(p.stock) || 0) > 0);
+  // El efectivo se ofrece aunque no tenga stock: su disponibilidad depende
+  // del switch Activo/Inactivo del catálogo, no del inventario.
+  const inStockProducts = availableProducts.filter((p) =>
+    isCashProduct(p) || (Number(p.stock) || 0) > 0);
   const selectedItem = pricedItems[0] || null;
   const selectedProduct = inStockProducts.find((p) => String(p.id) === String(selectedItem?.productId || '')) || null;
+  const selectedIsCash = Boolean(selectedProduct && isCashProduct(selectedProduct));
   const selectedStock = Number(selectedProduct?.stock) || 0;
   const activePlans = selectedProduct ? getProductInstallmentPlans(selectedProduct) : [];
   const rateLocked = Boolean(selectedProduct) && !draft.interestRateUnlocked && interestMode === 'percent';
@@ -92,16 +96,19 @@ export default function LoanCreateModal({
 
   const handleSelectProduct = (product: LoanCreateProduct) => {
     const stock = Number(product.stock) || 0;
-    const qty = stock === 1 ? 1 : Math.min(Math.max(1, Number(selectedItem?.quantity) || 1), stock || 1);
+    const cash = isCashProduct(product);
+    const qty = cash ? 1 : stock === 1 ? 1 : Math.min(Math.max(1, Number(selectedItem?.quantity) || 1), stock || 1);
     const plans = getProductInstallmentPlans(product);
     const currentCuotas = Number(draft.installmentCount) || 4;
     const matchedPlan = plans.find((p) => p.cuotas === currentCuotas) || plans[0] || null;
     const cuotas = matchedPlan ? matchedPlan.cuotas : Math.min(6, Math.max(2, currentCuotas));
     const rateForCuotas = matchedPlan ? matchedPlan.rate : 0;
-    const isCashProduct = Boolean(product.isCash) || String(product.category || '').toLowerCase() === 'efectivo' || /\befectivo\b/i.test(product.name);
-    const nextPrincipal = Number((getUnitCost(product) * qty).toFixed(2));
+    // En efectivo se respeta el monto capturado; no se multiplica por stock.
+    const nextPrincipal = cash && Number(draft.principal) > 0
+      ? Number(draft.principal)
+      : Number((getUnitCost(product) * qty).toFixed(2));
     onPatch({
-      type: isCashProduct ? 'dinero' : 'producto',
+      type: cash ? 'dinero' : 'producto',
       productId: product.id,
       principal: nextPrincipal,
       installmentCount: cuotas,
@@ -190,7 +197,7 @@ export default function LoanCreateModal({
               </div>
               {inStockProducts.length === 0 ? (
                 <p className="text-[11px] text-slate-400 py-2">
-                  No hay productos con stock disponible en inventario.
+                  No hay productos disponibles en el catálogo.
                 </p>
               ) : (
                 <div className="max-h-40 overflow-y-auto rounded-lg border border-slate-800/80">
@@ -228,7 +235,7 @@ export default function LoanCreateModal({
                             </td>
                             <td className="px-2 py-1.5 font-semibold align-middle whitespace-nowrap">
                               {product.name}
-                              {(product.isCash || String(product.category || '').toLowerCase() === 'efectivo') && (
+                              {isCashProduct(product) && (
                                 <span className="ml-1.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
                                   Efectivo
                                 </span>
@@ -250,7 +257,9 @@ export default function LoanCreateModal({
                                 </div>
                               )}
                             </td>
-                            <td className="px-2 py-1.5 text-right tabular-nums align-middle">{Number(product.stock) || 0}</td>
+                            <td className="px-2 py-1.5 text-right tabular-nums align-middle">
+                              {isCashProduct(product) ? '—' : (Number(product.stock) || 0)}
+                            </td>
                           </tr>
                         );
                       })}
@@ -261,27 +270,33 @@ export default function LoanCreateModal({
 
               {selectedProduct && (
                 <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2 border-t border-slate-800/80 pt-2.5">
-                  <div className="min-w-0">
-                    <label className={labelCls} htmlFor="create-product-qty">
-                      Cantidad {selectedStock === 1 ? '(stock único)' : `(máx. ${selectedStock})`}
-                    </label>
-                    <input
-                      id="create-product-qty"
-                      type="number"
-                      min="1"
-                      max={selectedStock}
-                      value={selectedStock === 1 ? 1 : selectedItem?.quantity ?? 1}
-                      readOnly={selectedStock === 1}
-                      disabled={selectedStock === 1}
-                      onChange={(event) => {
-                        const val = Math.min(selectedStock, Math.max(1, parseInt(event.target.value, 10) || 1));
-                        const nextPrincipal = Number((getUnitCost(selectedProduct) * val).toFixed(2));
-                        onPatch({ principal: nextPrincipal });
-                        onItemsChange([{ productId: selectedProduct.id, quantity: val }]);
-                      }}
-                      className={`${numberCls} mt-0.5 ${selectedStock === 1 ? 'opacity-75 cursor-not-allowed' : ''}`}
-                    />
-                  </div>
+                  {selectedIsCash ? (
+                    <div className="min-w-0 rounded-lg border border-sky-500/25 bg-sky-500/5 px-2.5 py-2 text-[10px] leading-relaxed text-sky-300/90">
+                      Dinero en efectivo: sin validación ni descuento de inventario. Captura el monto base en la sección «Cálculos y montos».
+                    </div>
+                  ) : (
+                    <div className="min-w-0">
+                      <label className={labelCls} htmlFor="create-product-qty">
+                        Cantidad {selectedStock === 1 ? '(stock único)' : `(máx. ${selectedStock})`}
+                      </label>
+                      <input
+                        id="create-product-qty"
+                        type="number"
+                        min="1"
+                        max={selectedStock}
+                        value={selectedStock === 1 ? 1 : selectedItem?.quantity ?? 1}
+                        readOnly={selectedStock === 1}
+                        disabled={selectedStock === 1}
+                        onChange={(event) => {
+                          const val = Math.min(selectedStock, Math.max(1, parseInt(event.target.value, 10) || 1));
+                          const nextPrincipal = Number((getUnitCost(selectedProduct) * val).toFixed(2));
+                          onPatch({ principal: nextPrincipal });
+                          onItemsChange([{ productId: selectedProduct.id, quantity: val }]);
+                        }}
+                        className={`${numberCls} mt-0.5 ${selectedStock === 1 ? 'opacity-75 cursor-not-allowed' : ''}`}
+                      />
+                    </div>
+                  )}
                   <div className="min-w-0">
                     <label className={labelCls} htmlFor="create-installment-count">
                       Cuotas configuradas
@@ -476,12 +491,6 @@ export default function LoanCreateModal({
                   <span className={summaryLabelCls}>Monto base</span>
                   <span className={summaryValueCls}>${base.toFixed(2)}</span>
                 </div>
-                <div className="flex items-center justify-between gap-2 text-slate-300">
-                  <span className={summaryLabelCls}>
-                    Intereses {interestMode === 'fixed' ? '(fijo)' : `(${rate || 0}%)`}
-                  </span>
-                  <span className={`${summaryValueCls} text-teal-400`}>${interesMonto.toFixed(2)}</span>
-                </div>
                 {down > 0 && (
                   <div className="flex items-center justify-between gap-2 text-slate-300">
                     <span className={summaryLabelCls}>Enganche</span>
@@ -506,10 +515,10 @@ export default function LoanCreateModal({
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
-                  <span className={summaryLabelCls}>Valor estimado por cuota</span>
-                  <span className={`${summaryValueCls} text-slate-200`}>
-                    ${perInstallment.toFixed(2)} × {remainingInstallments}
+                  <span className={summaryLabelCls}>
+                    Intereses {interestMode === 'fixed' ? '(fijo)' : `(${rate || 0}%)`}
                   </span>
+                  <span className={`${summaryValueCls} text-teal-400`}>${interesMonto.toFixed(2)}</span>
                 </div>
                 <p className="pt-0.5 text-[10px] text-slate-500 tabular-nums">
                   {installmentCountNum} cuota(s) pactadas

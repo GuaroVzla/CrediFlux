@@ -115,9 +115,8 @@ describe('POST /api/clients', () => {
 
     const res: any = await POST(postRequest({
       name: '  Luis  ',
-      dni: ' V-123 ',
-      phone: ' 0414-123 ',
-      notes: '  Cliente preferente  ',
+      dni: ' V-12345678 ',
+      phone: ' 0414-1234567 ',
     }))
     const body = await res.json()
 
@@ -125,14 +124,27 @@ describe('POST /api/clients', () => {
     expect(body.success).toBe(true)
     expect(body.client).toMatchObject({
       name: 'Luis',
-      dni: 'V-123',
-      phone: '0414-123',
-      notes: 'Cliente preferente',
+      dni: 'V-12.345.678',
+      phone: '0414-1234567',
       userId: 'usr_1',
       trustLevel: 'Medio',
     })
+    expect(body.client).not.toHaveProperty('notes')
     expect(db.clients[0]).toMatchObject(body.client)
     expect(mocks.saveStateForRequest).toHaveBeenCalledWith(expect.anything(), db)
+  })
+
+  it('rechaza cédulas y teléfonos con formato inválido', async () => {
+    mocks.getStateForRequest.mockResolvedValue(makeDb())
+
+    const badDni: any = await POST(postRequest({ name: 'Ana', dni: 'V-123', phone: '0412-1234567' }))
+    expect(badDni.status).toBe(400)
+    expect((await badDni.json()).error).toContain('7 y 9 dígitos')
+
+    const badPhone: any = await POST(postRequest({ name: 'Ana', dni: 'V-12345678', phone: '0412-123' }))
+    expect(badPhone.status).toBe(400)
+    expect((await badPhone.json()).error).toContain('11 dígitos')
+    expect(mocks.saveStateForRequest).not.toHaveBeenCalled()
   })
 
   it('rechaza un payload sin nombre o cédula', async () => {

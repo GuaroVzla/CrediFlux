@@ -12,6 +12,18 @@ export function getAutoSalePrice(prod) {
   return Number((cost * (1 + getProductMargin(prod) / 100)).toFixed(2));
 }
 
+/**
+ * Un producto de efectivo puede declararse con la bandera `isCash`, por
+ * categoría o por su nombre. Centralizar la detección evita que el estado
+ * Activo/Inactivo y las reglas de stock se apliquen de forma distinta en cada
+ * pantalla o endpoint.
+ */
+export function isCashProduct(prod) {
+  return Boolean(prod?.isCash)
+    || String(prod?.category || '').trim().toLowerCase() === 'efectivo'
+    || /\befectivo\b/i.test(String(prod?.name || ''));
+}
+
 export function computeInstallmentSalePrice(costPrice, ratePercent) {
   const rawCost = Number(costPrice);
   const rawRate = Number(ratePercent);
@@ -26,7 +38,8 @@ export function getProductInstallmentPlans(prod) {
     const rate = Number.isFinite(rawRate) && rawRate > 0 ? Number(rawRate.toFixed(2)) : 0;
     if (rate <= 0) return acc;
     const finalPrice = computeInstallmentSalePrice(prod?.costPrice, rate);
-    if (finalPrice <= 0) return acc;
+    // El efectivo no tiene costo base: el solicitante captura el monto.
+    if (finalPrice <= 0 && !isCashProduct(prod)) return acc;
     acc.push({ cuotas, rate, finalPrice });
     return acc;
   }, []);

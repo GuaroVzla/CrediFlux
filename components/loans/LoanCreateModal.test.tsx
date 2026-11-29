@@ -63,7 +63,9 @@ describe('LoanCreateModal', () => {
     expect(screen.getByText('Resumen financiero')).toBeInTheDocument()
     expect(screen.getAllByText('$575.00')).toHaveLength(1)
     expect(screen.getAllByText('$500.00')).toHaveLength(2)
-    expect(screen.getByText('$143.75 × 4')).toBeInTheDocument()
+    expect(screen.queryByText('Valor estimado por cuota')).not.toBeInTheDocument()
+    expect(screen.getByText('Intereses (15%)')).toBeInTheDocument()
+    expect(screen.getByText('$75.00')).toBeInTheDocument()
     expect(screen.getByRole('option', { name: /Luis \(V-2\)/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Generar Contrato' })).toBeInTheDocument()
   })
@@ -106,6 +108,27 @@ describe('LoanCreateModal', () => {
       interestMode: 'percent',
       interestRate: 30,
     })
+  })
+
+  it('ofrece efectivo sin stock sin campo de cantidad y respeta el monto base', () => {
+    const props = makeProps({
+      availableProducts: [
+        { id: 'cash', name: 'Dinero en efectivo', stock: 0, costPrice: 0, isCash: true, installmentRates: { '2': 10 } },
+      ],
+      pricedItems: [{ productId: 'cash', quantity: 1, subtotal: 750, product: { name: 'Dinero en efectivo' } }],
+      draft: { ...makeProps().draft, type: 'dinero', principal: 750 },
+    })
+    render(<LoanCreateModal {...props} />)
+
+    expect(screen.getByRole('radio', { name: 'Seleccionar Dinero en efectivo' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: 'Seleccionar Dinero en efectivo' }))
+    expect(props.onPatch).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'dinero',
+      productId: 'cash',
+      principal: 750,
+    }))
+    expect(props.onItemsChange).toHaveBeenCalledWith([{ productId: 'cash', quantity: 1 }])
+    expect(screen.queryByLabelText(/Cantidad \(/)).not.toBeInTheDocument()
   })
 
   it('bloquea la tasa sugerida hasta desbloquearla explícitamente', () => {

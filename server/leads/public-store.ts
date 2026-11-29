@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import { isSupabaseConfigured } from '@/server/supabase/env';
 import { getSupabaseAdminClientOrNull } from '@/server/supabase/admin';
 import { getAppState, saveAppStateWithResult } from '@/server/persistence/persistence.js';
-import { getProductInstallmentPlans } from '@/modules/products/pricing';
+import { getProductInstallmentPlans, isCashProduct } from '@/modules/products/pricing';
 import type { LeadProductLike } from '@/modules/leads/lead-request';
 import { LeadLinkError } from '@/server/leads/link-token';
 
@@ -71,15 +71,27 @@ function mapProductRow(row: AnyRecord): LeadProductLike {
     installmentRates: row.installment_rates && typeof row.installment_rates === 'object'
       ? row.installment_rates
       : {},
-    isCash: Boolean(row.is_cash),
+    isCash: Boolean(row.is_cash) || isCashProduct(row),
+    isActive: row.is_active !== false,
     category: row.category,
   };
 }
 
-/** Sólo productos con existencia y al menos un plan de cuotas con tasa activa. */
+/**
+ * Sólo productos activos con un plan de cuotas con tasa activa. En efectivo
+ * NO se exige existencia: el switch Activo/Inactivo es la única validación.
+ */
 function availableProducts(products: LeadProductLike[]): LeadProductLike[] {
-  return products.filter((p) =>
-    num(p.stock) > 0 && getProductInstallmentPlans(p).length > 0);
+  return products
+    .filter((p) =>
+      p.isActive !== false
+      && getProductInstallmentPlans(p).length > 0
+      && (isCashProduct(p) || num(p.stock) > 0))
+    .map((p) => ({
+      ...p,
+      isActive: p.isActive !== false,
+      isCash: Boolean(p.isCash) || isCashProduct(p),
+    }));
 }
 
 export type PublicCatalog = {
@@ -116,11 +128,13 @@ export async function getPublicLeadCatalog(options: { ownerId?: string | null } 
   const ownerId = requestedOwner
     ? await resolveSupabaseOwnerById(admin, requestedOwner)
     : await resolveSupabaseOwner(admin);
+  // Sin filtro de stock: los productos de efectivo pueden tener stock 0 y
+  // seguir disponibles mientras el switch esté Activo. El filtro final vive en
+  // `availableProducts` para aplicar la misma regla en modo legacy y Supabase.
   const { data, error } = await (admin as any)
     .from('products')
     .select('*')
-    .eq('user_id', ownerId)
-    .gt('stock', 0);
+    .eq('user_id', ownerId);
   if (error) throw new Error(`No se pudo cargar el catálogo público: ${error.message}`);
   return {
     products: availableProducts((data || []).map(mapProductRow)),
@@ -178,7 +192,15 @@ export async function insertPublicLead(
   if (!admin) throw new Error('Supabase admin no configurado para el formulario público');
   const ownerId = explicitOwner
     || (lead.userId ? String(lead.userId) : await resolveSupabaseOwner(admin));
-  const { error } = await (admin as any).from('lead_requests').insert(leadRow(ownerId, lead));
+  // El ID interno (`lead_*`) se transforma en UUID al persistir. Devuelve el ID
+  // real de la fila para que la respuesta pública y el evento del dashboard
+  // usen el mismo identificador que luego consulta la aprobación.
+  const { data, error } = await (admin as any)
+    .from('lead_requests')
+    .insert(leadRow(ownerId, lead))
+    .select('id')
+    .single();
   if (error) throw new Error(`No se pudo guardar la solicitud: ${error.message}`);
-  return lead;
+  if (!data?.id) throw new Error('No se pudo confirmar el identificador de la solicitud guardada');
+  return { ...lead, id: String(data.id) };
 }

@@ -25,8 +25,10 @@ import {
   PRODUCT_INSTALLMENT_TERMS,
   computeInstallmentSalePrice,
   getProductInstallmentPlans,
+  isCashProduct,
 } from '@/modules/products/pricing.js';
 import { fmtUsd, fmtBs } from '@/shared/lib/format.js';
+import { formatDni, formatPhone } from '@/shared/lib/contact-masks.js';
 import { resolveApprovedClient } from '@/shared/lib/client-preselection.js';
 import { computeVisualSignature } from '@/shared/lib/visual-signature-client.js';
 import {
@@ -43,6 +45,7 @@ import {
   paymentRealizedProfitUsd,
   paymentRecoveredCapitalUsd,
 } from '@/modules/payments/profit';
+import { computeOperatingCapital } from '@/modules/capital/operating-capital';
 
 const PATTERN_FALLBACK_IMAGE = '/uploads/sample-voucher.svg';
 
@@ -242,11 +245,17 @@ export default function CrediFluxApp() {
   const [clientModal, setClientModal] = useState({ open: false, data: null });
   const [productModal, setProductModal] = useState({ open: false, data: null });
   const [productFormCost, setProductFormCost] = useState('');
+  const [productFormIsCash, setProductFormIsCash] = useState(false);
+  const [productFormIsActive, setProductFormIsActive] = useState(true);
   const [productFormRates, setProductFormRates] = useState({ '2': '0', '3': '0', '4': '0', '5': '0', '6': '0' });
 
   useEffect(() => {
     if (!productModal.open) return;
     setProductFormCost(productModal.data?.costPrice != null ? String(productModal.data.costPrice) : '');
+    // La bandera persistida es la fuente única; `isCashProduct` sólo contempla
+    // productos legacy donde el efectivo se deducía del nombre o la categoría.
+    setProductFormIsCash(isCashProduct(productModal.data));
+    setProductFormIsActive(productModal.data?.isActive !== false);
     setProductFormRates({
       '2': String(productModal.data?.installmentRates?.['2'] ?? 0),
       '3': String(productModal.data?.installmentRates?.['3'] ?? 0),
@@ -543,7 +552,14 @@ export default function CrediFluxApp() {
     const bc = new window.BroadcastChannel('crediflux-leads');
     bc.onmessage = (event) => {
       if (event.data?.type === 'lead-created' && event.data?.lead) {
-        setLeads(prev => [...prev, event.data.lead]);
+        // El formulario difunde el ID ya persistido. Si el dashboard ya cargó
+        // esa solicitud, no duplicarla: un ID fantasma daría 404 al aprobar.
+        const incomingId = String(event.data.lead.id || '');
+        setLeads(prev => (
+          !incomingId || prev.some(l => String(l.id) === incomingId)
+            ? prev
+            : [...prev, event.data.lead]
+        ));
       }
     };
     return () => bc.close();
@@ -927,6 +943,29 @@ export default function CrediFluxApp() {
     }
   };
 
+  /** Activa o desactiva un producto directamente desde el catálogo. */
+  const handleToggleProductActive = async (prod) => {
+    if (isUserExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
+    const nextActive = prod.isActive === false;
+    try {
+      const res = await fetch('/api/products', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-user-id': currentUser.id },
+        body: JSON.stringify({ id: prod.id, name: prod.name, isActive: nextActive }),
+      });
+      const d = await res.json();
+      if (d.licenseExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
+      if (!res.ok || !d.success) {
+        notify(d.error || 'No se pudo cambiar el estado del producto', 'error');
+        return;
+      }
+      notify(nextActive ? 'Producto activado' : 'Producto desactivado');
+      fetchAllData();
+    } catch (err) {
+      notify(err?.message || 'Error de conexión al cambiar el estado', 'error');
+    }
+  };
+
   /**
    * Resuelve una solicitud pública desde el dashboard. Al aprobar, el backend
    * crea/reutiliza el cliente y devuelve los datos para abrir el modal de
@@ -942,7 +981,7 @@ export default function CrediFluxApp() {
       const res = await fetch('/api/lead-requests', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', 'x-user-id': userId || currentUser?.id || '' },
-        body: JSON.stringify({ id: lead.id, decision }),
+        body: JSON.stringify({ id: lead.id, decision, dni: lead.dni }),
       });
       const data = await res.json();
       if (data.licenseExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
@@ -2443,6 +2482,37 @@ export default function CrediFluxApp() {
           const activeLoansKpi = (loans || []).filter(l => l && !l.archived && l.status !== 'completado' && l.status !== 'archivado');
           const carteraActivaUsd = activeLoansKpi.reduce((sum, l) => sum + (Number(l.stats?.pendingAmount) || 0), 0);
 
+          // --- Capital operativo (caja disponible) ---
+          // Saldo acumulado, no filtrado por período: responde cuánto del capital
+          // aportado sigue libre después de prestar y comprar inventario. El
+          // resultado neto de e-commerce (ventas − compras) sólo se descuenta si
+          // es pérdida; con utilidad aporta 0. `netCapital` queda intacto para
+          // ROI y límite de retiros.
+          const desembolsosPrestamosUsd = (loans || [])
+            .filter(l => l && l.type === 'dinero')
+            .reduce((sum, l) => sum + Math.max(0, loanFinancedUsd(l)), 0);
+          const recuperacionesCapitalUsd = (payments || [])
+            .reduce((sum, p) => sum + Math.max(0, paymentRecoveredCapitalUsd(loansById[p.loanId], p)), 0);
+          const inventarioUsd = (products || [])
+            .reduce((sum, p) => sum + Math.max(0, Number(p.costPrice) || 0) * Math.max(0, Number(p.stock) || 0), 0);
+          const comprasEcomAcumuladasUsd = (ecommerceData.transactions || [])
+            .filter(t => t?.type === 'compra')
+            .reduce((sum, t) => sum + Math.max(0, Number(t.amountUSD) || 0), 0);
+          const ventasEcomAcumuladasUsd = (ecommerceData.transactions || [])
+            .filter(t => t?.type === 'venta')
+            .reduce((sum, t) => sum + Math.max(0, Number(t.amountUSD) || 0), 0);
+          // Equivale a `grossNetUSD`. No se resta `assignedCapital`: ese capital
+          // ya está en `netCapital` y descontarlo aquí sería doble conteo.
+          // El helper se encarga de tomar sólo la parte negativa (pérdidas).
+          const gananciaEcomAcumuladaUsd = ventasEcomAcumuladasUsd - comprasEcomAcumuladasUsd;
+          const operatingCapital = computeOperatingCapital({
+            netCapital: capitalSummary.netCapital,
+            disbursedLoans: desembolsosPrestamosUsd,
+            recoveredPrincipal: recuperacionesCapitalUsd,
+            inventoryCost: inventarioUsd,
+            ecommerceNetProfit: gananciaEcomAcumuladaUsd,
+          });
+
           // --- Datos del módulo "Gestionar Capital" ---
           const recentCapitalMovements = (capitalMovements || []).slice(0, 6);
           const monthNameFor = (dateLike) => {
@@ -2589,19 +2659,21 @@ export default function CrediFluxApp() {
 
             {/* KPIs principales: jerarquía financiera */}
             <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-              {/* Liquidez / Capital disponible */}
+              {/* Capital operativo (caja disponible) */}
               <div className={`${card} p-5`}>
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Liquidez / Capital disponible</p>
-                    <h3 className="mt-1 text-2xl font-extrabold text-slate-200 tabular-nums truncate">{fmtUsd(capitalSummary.netCapital)}</h3>
-                    <p className="mt-1 text-xs text-slate-400">Capital invertido neto (aportes − retiros)</p>
+                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Capital operativo disponible</p>
+                    <h3 className={`mt-1 text-2xl font-extrabold tabular-nums truncate ${operatingCapital.available >= 0 ? 'text-slate-200' : 'text-rose-400'}`}>{fmtUsd(operatingCapital.available)}</h3>
+                    <p className="mt-1 text-xs text-slate-400">Patrimonio − préstamos − inventario · e-commerce solo si hay pérdida</p>
                   </div>
                   <span className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-400 shrink-0"><Landmark className="w-5 h-5" /></span>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-1.5">
-                  <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">Aportes {fmtUsd(capitalSummary.aportes)}</span>
-                  <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-300 border border-rose-500/20">Retiros {fmtUsd(capitalSummary.retiros)}</span>
+                  <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">Patrimonio {fmtUsd(capitalSummary.netCapital)}</span>
+                  <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-300 border border-rose-500/20">Préstamos {fmtUsd(operatingCapital.capitalInLoans)}</span>
+                  <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20">Inventario {fmtUsd(operatingCapital.capitalInInventory)}</span>
+                  <span className={`px-2 py-0.5 rounded-full text-xs font-semibold border ${operatingCapital.ecommerceNetProfit < 0 ? 'bg-rose-500/10 text-rose-300 border-rose-500/20' : 'bg-slate-700/40 text-slate-300 border-slate-600/40'}`}>E-commerce {fmtUsd(operatingCapital.ecommerceNetProfit)}</span>
                 </div>
               </div>
 
@@ -2788,7 +2860,7 @@ export default function CrediFluxApp() {
                     <Coins className="w-5 h-5 text-emerald-400" />
                     Capital operativo
                   </h2>
-                  <p className="text-xs text-slate-400 mt-0.5">Aportes y retiros de capital. El capital es patrimonio, no un egreso operativo.</p>
+                  <p className="text-xs text-slate-400 mt-0.5">Caja disponible tras desembolsos e inventario; e-commerce se descuenta solo si hay pérdida. El patrimonio se mantiene aparte para ROI y retiros.</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <button type="button"
@@ -2801,9 +2873,14 @@ export default function CrediFluxApp() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className="p-3.5 rounded-xl border border-emerald-500/20 bg-emerald-500/5">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-emerald-400/80">Capital invertido neto</p>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-emerald-400/80">Capital operativo disponible</p>
+                  <p className={`mt-1 text-xl font-extrabold tabular-nums ${operatingCapital.available >= 0 ? 'text-slate-200' : 'text-rose-400'}`}>{fmtUsd(operatingCapital.available)}</p>
+                  <p className="text-xs text-slate-400 mt-0.5">Préstamos {fmtUsd(operatingCapital.capitalInLoans)} · Inventario {fmtUsd(operatingCapital.capitalInInventory)} · E-commerce {fmtUsd(operatingCapital.ecommerceNetProfit)}</p>
+                </div>
+                <div className="p-3.5 rounded-xl border border-slate-800/80 bg-slate-950/20">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Capital invertido neto</p>
                   <p className="mt-1 text-xl font-extrabold text-slate-200 tabular-nums">{fmtUsd(capitalSummary.netCapital)}</p>
                   <p className="text-xs text-slate-400 mt-0.5">{capitalSummary.count} movimiento(s) registrado(s)</p>
                 </div>
@@ -4130,7 +4207,7 @@ export default function CrediFluxApp() {
                         </th>
                         <th className="py-3 px-3 text-left align-middle">
                           <span className={`block text-xs font-bold leading-tight tracking-wide ${themeDark ? 'text-slate-100' : 'text-slate-800'}`}>Registro</span>
-                          <span className={`mt-0.5 block text-xs font-medium leading-tight tracking-wide ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>Alta / Notas</span>
+                          <span className={`mt-0.5 block text-xs font-medium leading-tight tracking-wide ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>Fecha de alta</span>
                         </th>
                         <th className="py-3 px-3 text-center align-middle">
                           <span className={`block text-xs font-bold leading-tight tracking-wide ${themeDark ? 'text-slate-100' : 'text-slate-800'}`}>Finanzas</span>
@@ -4157,12 +4234,12 @@ export default function CrediFluxApp() {
                             </td>
                             <td className="py-2.5 px-3 align-middle">
                               <div className="font-bold text-slate-200 text-sm leading-tight">{client.name}</div>
-                              <div className="mt-0.5 text-xs font-semibold text-emerald-400">{client.dni}</div>
+                              <div className="mt-0.5 text-xs font-semibold text-emerald-400">{formatDni(client.dni)}</div>
                             </td>
                             <td className="py-2.5 px-3 align-middle">
                               <div className="flex items-center gap-1.5 text-slate-300">
                                 <Phone className="w-3 h-3 text-slate-400 shrink-0" />
-                                <span>{client.phone || 'No registrado'}</span>
+                                <span>{client.phone ? formatPhone(client.phone) : 'No registrado'}</span>
                               </div>
                               <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-400">
                                 <MapPin className="w-3 h-3 shrink-0" />
@@ -4171,11 +4248,8 @@ export default function CrediFluxApp() {
                                 </span>
                               </div>
                             </td>
-                            <td className="py-2.5 px-3 align-middle">
-                              <div className="text-slate-300">{formatClientDate(client.createdAt)}</div>
-                              <div className="mt-0.5 truncate text-xs text-slate-400" title={client.notes || ''}>
-                                {client.notes || 'Sin notas'}
-                              </div>
+                            <td className="py-2.5 px-3 align-middle whitespace-nowrap tabular-nums">
+                              <span className="text-slate-300">{formatClientDate(client.createdAt)}</span>
                             </td>
                             <td className="py-2.5 px-3 text-center align-middle">
                               <div className="flex flex-col items-center gap-0.5">
@@ -4331,9 +4405,12 @@ export default function CrediFluxApp() {
         {/* TAB 5: CATÁLOGO DE PRODUCTOS / COSTOS & MARGEN                */}
         {/* ============================================================== */}
         {activeTab === 'products' && (() => {
-          // Productos visibles en la tabla principal: solo con stock disponible.
-          // Al financiarse una unidad, el stock se decrementa y el producto sale de la vista al agotarse.
-          const availableProducts = products.filter(p => (Number(p.stock) || 0) > 0);
+          // Productos visibles en la tabla principal: con stock o de efectivo.
+          // El efectivo no usa inventario y debe poder administrarse aunque su
+          // stock sea 0; su disponibilidad depende sólo del switch Activo/Inactivo.
+          const availableProducts = products.filter(p =>
+            isCashProduct(p) || (Number(p.stock) || 0) > 0
+          );
           const searchTerm = debouncedProductSearch.trim().toLowerCase();
           const searchedProducts = searchTerm
             ? availableProducts.filter(p =>
@@ -4389,17 +4466,17 @@ export default function CrediFluxApp() {
 
           const sortIcon = (field) => (
             <ChevronDown
-              className={`w-3.5 h-3.5 shrink-0 transition-all ${
+              className={`w-3 h-3 shrink-0 transition-all ${
                 productSort.field === field ? 'opacity-100 text-emerald-400' : 'opacity-40'
               } ${productSort.field === field && productSort.dir === 'asc' ? 'rotate-180' : ''}`}
             />
           );
 
           return (
-          <div className="space-y-6">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
               <div>
-                <h2 className="text-2xl font-bold text-slate-200 tracking-tight">Productos</h2>
+                <h2 className="text-xl font-bold text-slate-200 tracking-tight">Productos</h2>
                 <p className="text-slate-400 text-xs">
                   Cálculo automático del margen de ganancia por producto y fijación de precios financiados.
                 </p>
@@ -4413,7 +4490,7 @@ export default function CrediFluxApp() {
                     value={productSearch}
                     onChange={(e) => setProductSearch(e.target.value)}
                     placeholder="Buscar producto o categoría..."
-                    className={`w-full sm:w-64 pl-9 pr-8 py-2 border rounded-xl text-xs placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${themeDark ? 'bg-slate-800/60 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'}`}
+                    className={`w-full sm:w-60 pl-8 pr-7 py-1.5 border rounded-lg text-xs placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${themeDark ? 'bg-slate-800/60 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'}`}
                   />
                   {productSearch ? (
                     <button
@@ -4431,167 +4508,211 @@ export default function CrediFluxApp() {
                     if (isUserExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
                     setProductModal({ open: true, data: null });
                   }}
-                  className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-xs flex items-center justify-center gap-1 whitespace-nowrap"
                 >
-                  <Plus className="w-4 h-4" />
+                  <Plus className="w-3.5 h-3.5" />
                   <span>Registro de producto</span>
                 </button>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_260px] gap-6 items-start">
-              <div className={`rounded-3xl border overflow-hidden ${themeDark ? 'bg-slate-900/60 border-slate-800' : 'bg-white border-slate-200'}`}>
+            <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_260px] gap-4 items-start">
+              <div className={`rounded-2xl border overflow-hidden ${themeDark ? 'bg-slate-900/60 border-slate-800' : 'bg-white border-slate-200'}`}>
                 <div className="overflow-x-auto">
-                <table className="w-full rounded-lg overflow-x-auto sm:overflow-visible md:overflow-hidden text-left text-xs">
-                  <thead className={`border-b-2 ${themeDark ? 'border-slate-700 bg-slate-800' : 'border-slate-300 bg-slate-100'}`}>
-                    <tr className="align-middle whitespace-nowrap">
-                      <th className={`sticky left-0 z-20 w-12 py-3 px-2 text-center align-middle ${themeDark ? 'bg-slate-800' : 'bg-slate-100'}`}>
-                        <span className={`block text-xs font-bold leading-tight tracking-wide ${themeDark ? 'text-slate-100' : 'text-slate-800'}`}>#</span>
-                        <span className={`mt-0.5 block text-xs font-medium leading-tight tracking-wide ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>Ítem</span>
+                <table className="w-full min-w-[880px] table-fixed text-left text-xs">
+                  <thead className={`border-b ${settingsTableTheadCls}`}>
+                    <tr className="align-middle">
+                      <th className={`sticky left-0 z-20 w-11 px-2 py-2 text-center ${themeDark ? 'bg-slate-800' : 'bg-slate-100'}`}>
+                        <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">#</span>
                       </th>
-                      <th className="py-3 px-3 text-left align-middle">
-                        <button type="button" onClick={() => toggleProductSort('name')} className="inline-flex items-center gap-1.5 text-left" title="Ordenar por nombre (A-Z)">
-                          <span className="flex flex-col">
-                            <span className={`text-xs font-bold leading-tight tracking-wide ${themeDark ? 'text-slate-100' : 'text-slate-800'}`}>Equipo</span>
-                            <span className={`mt-0.5 text-xs font-medium leading-tight tracking-wide ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>Producto / Modelo</span>
-                          </span>
+                      <th className="w-[27%] px-2 py-2 text-left">
+                        <button type="button" onClick={() => toggleProductSort('name')} className="inline-flex items-center gap-1 text-left" title="Ordenar por nombre (A-Z)">
+                          <span className={`text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'text-slate-200' : 'text-slate-700'}`}>Equipo</span>
                           {sortIcon('name')}
                         </button>
                       </th>
-                      <th className="py-3 px-3 text-center align-middle">
-                        <button type="button" onClick={() => toggleProductSort('costPrice')} className="inline-flex items-center justify-center gap-1.5" title="Ordenar por costo">
-                          <span className="flex flex-col items-center">
-                            <span className={`text-xs font-bold leading-tight tracking-wide ${themeDark ? 'text-slate-100' : 'text-slate-800'}`}>Costo Adq.</span>
-                            <span className={`mt-0.5 text-xs font-medium leading-tight tracking-wide ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>Costo</span>
-                          </span>
+                      <th className="w-[11%] px-2 py-2 text-right">
+                        <button type="button" onClick={() => toggleProductSort('costPrice')} className="inline-flex items-center justify-end gap-1" title="Ordenar por costo">
+                          <span className={`text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'text-slate-200' : 'text-slate-700'}`}>Costo</span>
                           {sortIcon('costPrice')}
                         </button>
                       </th>
-                      <th className="py-3 px-3 text-center align-middle">
-                        <span className={`block text-xs font-bold leading-tight tracking-wide ${themeDark ? 'text-slate-100' : 'text-slate-800'}`}>Planes por Cuotas</span>
-                        <span className={`mt-0.5 block text-xs font-medium leading-tight tracking-wide ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>Cuotas · % / Venta Final</span>
+                      <th className="w-[26%] px-2 py-2 text-left">
+                        <span className={`text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'text-slate-200' : 'text-slate-700'}`}>Cuotas</span>
                       </th>
-                      <th className="py-3 px-3 text-center align-middle">
-                        <button type="button" onClick={() => toggleProductSort('stock')} className="inline-flex items-center justify-center gap-1.5" title="Ordenar por stock">
-                          <span className="flex flex-col items-center">
-                            <span className={`text-xs font-bold leading-tight tracking-wide ${themeDark ? 'text-slate-100' : 'text-slate-800'}`}>Stock</span>
-                            <span className={`mt-0.5 text-xs font-medium leading-tight tracking-wide ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>Disponibilidad</span>
-                          </span>
+                      <th className="w-[10%] px-2 py-2 text-center">
+                        <button type="button" onClick={() => toggleProductSort('stock')} className="inline-flex items-center justify-center gap-1" title="Ordenar por stock">
+                          <span className={`text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'text-slate-200' : 'text-slate-700'}`}>Stock</span>
                           {sortIcon('stock')}
                         </button>
                       </th>
-                      <th className="py-3 px-3 text-center align-middle">
-                        <span className={`block text-xs font-bold leading-tight tracking-wide ${themeDark ? 'text-slate-100' : 'text-slate-800'}`}>Acciones</span>
-                        <span className={`mt-0.5 block text-xs font-medium leading-tight tracking-wide ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>Gestión</span>
+                      <th className="w-[12%] px-2 py-2 text-center">
+                        <span className={`text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'text-slate-200' : 'text-slate-700'}`}>Estado</span>
+                      </th>
+                      <th className="w-[14%] px-2 py-2 text-right">
+                        <span className={`text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'text-slate-200' : 'text-slate-700'}`}>Acciones</span>
                       </th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/50">
-                    {productPaging.items.map((prod, index) => (
-                      <tr key={prod.id} className="group hover:bg-slate-800/30 transition-colors">
-                        <td className={`sticky left-0 z-10 w-12 py-2.5 px-2 text-center align-middle text-xs font-semibold tabular-nums ${themeDark ? 'bg-slate-900 text-slate-400 group-hover:bg-slate-800' : 'bg-white text-slate-400 group-hover:bg-slate-50'}`}>
-                          {productPaging.from + index}
-                        </td>
-                        <td className="py-2.5 px-3 align-middle">
-                          <div className="font-bold text-slate-200 text-sm leading-tight">{prod.name}</div>
-                          {prod.category ? (
-                            <div className="text-xs text-slate-400 mt-0.5">{prod.category}</div>
-                          ) : null}
-                        </td>
-                        <td className="py-2.5 px-3 text-center whitespace-nowrap align-middle">
-                          <span className="font-semibold text-slate-200 tabular-nums">
-                            ${(Number(prod.costPrice) || 0).toFixed(2)}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3 align-middle">
-                          {(() => {
-                            const activePlans = getProductInstallmentPlans(prod);
-                            if (activePlans.length === 0) {
-                              return (
-                                <span className={`text-[11px] italic ${themeDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                                  Sin planes configurados
-                                </span>
-                              );
-                            }
-                            return (
-                              <div className="flex flex-wrap items-center gap-1.5 min-w-[180px] max-w-md">
-                                {activePlans.map(({ cuotas, rate, finalPrice }) => (
+                  <tbody className={`divide-y ${themeDark ? 'divide-slate-800/60' : 'divide-slate-200'}`}>
+                    {loading && products.length === 0
+                      ? Array.from({ length: 5 }).map((_, skeletonIndex) => (
+                          <tr key={`product-skeleton-${skeletonIndex}`} className="animate-pulse">
+                            <td className={`sticky left-0 z-10 w-11 px-2 py-2 ${themeDark ? 'bg-slate-900' : 'bg-white'}`}>
+                              <div className={`h-3 w-4 rounded ${themeDark ? 'bg-slate-800' : 'bg-slate-200'}`} />
+                            </td>
+                            <td className="px-2 py-2"><div className={`h-3 w-40 rounded ${themeDark ? 'bg-slate-800' : 'bg-slate-200'}`} /></td>
+                            <td className="px-2 py-2"><div className={`ml-auto h-3 w-16 rounded ${themeDark ? 'bg-slate-800' : 'bg-slate-200'}`} /></td>
+                            <td className="px-2 py-2"><div className={`h-3 w-32 rounded ${themeDark ? 'bg-slate-800' : 'bg-slate-200'}`} /></td>
+                            <td className="px-2 py-2"><div className={`mx-auto h-3 w-12 rounded ${themeDark ? 'bg-slate-800' : 'bg-slate-200'}`} /></td>
+                            <td className="px-2 py-2"><div className={`mx-auto h-4 w-16 rounded ${themeDark ? 'bg-slate-800' : 'bg-slate-200'}`} /></td>
+                            <td className="px-2 py-2"><div className={`ml-auto h-4 w-12 rounded ${themeDark ? 'bg-slate-800' : 'bg-slate-200'}`} /></td>
+                          </tr>
+                        ))
+                      : productPaging.items.map((prod, index) => {
+                          const cash = isCashProduct(prod);
+                          const active = prod.isActive !== false;
+                          const activePlans = getProductInstallmentPlans(prod);
+                          const visiblePlans = activePlans.slice(0, 3);
+                          const hiddenPlans = activePlans.length - visiblePlans.length;
+                          const stock = Number(prod.stock) || 0;
+                          return (
+                            <tr key={prod.id} className={`group transition-colors ${themeDark ? 'hover:bg-slate-800/40' : 'hover:bg-slate-50'}`}>
+                              <td className={`sticky left-0 z-10 w-11 px-2 py-1.5 text-center text-[11px] font-semibold tabular-nums ${themeDark ? 'bg-slate-900 text-slate-500 group-hover:bg-slate-800' : 'bg-white text-slate-400 group-hover:bg-slate-50'}`}>
+                                {productPaging.from + index}
+                              </td>
+                              <td className="min-w-0 px-2 py-1.5">
+                                <div className={`truncate text-xs font-semibold leading-tight ${themeDark ? 'text-slate-100' : 'text-slate-900'}`} title={prod.name}>
+                                  {prod.name}
+                                </div>
+                                <div className="truncate text-[10px] leading-tight text-slate-500" title={prod.category || ''}>
+                                  {prod.category || (cash ? 'Dinero en efectivo' : 'Sin categoría')}
+                                </div>
+                              </td>
+                              <td className={`px-2 py-1.5 text-right whitespace-nowrap text-[11px] font-semibold tabular-nums ${themeDark ? 'text-slate-200' : 'text-slate-800'}`}>
+                                {fmtUsd(prod.costPrice)}
+                              </td>
+                              <td className="min-w-0 px-2 py-1.5">
+                                {activePlans.length === 0 ? (
+                                  <span className={`text-[10px] italic ${themeDark ? 'text-slate-500' : 'text-slate-400'}`}>
+                                    Sin planes
+                                  </span>
+                                ) : (
                                   <div
-                                    key={cuotas}
-                                    className={`min-w-[84px] max-w-full overflow-hidden rounded-lg border px-2 py-1 text-center ${
-                                      themeDark ? 'border-slate-700/80 bg-slate-800/50' : 'border-slate-200 bg-slate-50'
-                                    }`}
+                                    className="flex flex-wrap items-center gap-1"
+                                    title={activePlans.map((plan) => `${plan.cuotas}c ${plan.rate}% · ${fmtUsd(plan.finalPrice)}`).join(' | ')}
                                   >
-                                    <div className={`text-[10px] font-semibold leading-tight break-words tabular-nums ${themeDark ? 'text-slate-300' : 'text-slate-600'}`}>
-                                      {cuotas}c · {rate}%
-                                    </div>
-                                    <div className="mt-0.5 text-xs font-bold leading-tight text-emerald-400 tabular-nums break-words">
-                                      ${finalPrice.toFixed(2)}
-                                    </div>
+                                    {visiblePlans.map(({ cuotas, rate, finalPrice }) => (
+                                      <span
+                                        key={cuotas}
+                                        className={`inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                                          themeDark ? 'border-slate-700/70 bg-slate-800/50 text-slate-300' : 'border-slate-200 bg-slate-50 text-slate-700'
+                                        }`}
+                                      >
+                                        {cuotas}c · {rate}% <span className="text-emerald-400">{fmtUsd(finalPrice)}</span>
+                                      </span>
+                                    ))}
+                                    {hiddenPlans > 0 && (
+                                      <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${themeDark ? 'bg-slate-700/60 text-slate-300' : 'bg-slate-200 text-slate-700'}`}>
+                                        +{hiddenPlans}
+                                      </span>
+                                    )}
                                   </div>
-                                ))}
-                              </div>
-                            );
-                          })()}
-                        </td>
-                        <td className="py-2.5 px-3 text-center align-middle">
-                          <span className={`inline-flex items-center justify-center gap-1 min-w-[74px] px-2.5 py-1 rounded-full font-bold text-xs tabular-nums ${prod.stock > 0 ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/10 text-rose-400'
-                            }`}>
-                            {prod.stock} disp.
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3 text-center align-middle">
-                          <div className="inline-flex items-center justify-center gap-1">
-                          <button type="button"
-                            onClick={() => {
-                              if (isUserExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
-                              setProductModal({ open: true, data: prod });
-                            }}
-                            className="p-2 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
-                          >
-                            <Edit3 className="w-4 h-4" />
-                          </button>
-                          <button type="button"
-                            onClick={() => {
-                              if (isUserExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
-                              const handleDelete = async () => {
-                                const res = await fetch(`/api/products?id=${prod.id}`, {
-                                  method: 'DELETE',
-                                  headers: {
-                                    'Content-Type': 'application/json',
-                                    'x-user-id': currentUser.id
-                                  }
-                                });
-                                const d = await res.json();
-                                if (d.success) {
-                                  notify(d.message);
-                                  fetchAllData();
-                                  setProductModal({ open: false, data: null });
-                                } else {
-                                  notify(d.error || 'Error al eliminar producto', 'error');
-                                }
-                              };
-                              if (confirm('¿Estás seguro de eliminar este producto?')) {
-                                handleDelete();
-                              }
-                            }}
-                            className="p-2 rounded-lg text-red-400 hover:text-white hover:bg-slate-800 transition-colors"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                    {sortedProducts.length === 0 && (
+                                )}
+                              </td>
+                              <td className="px-2 py-1.5 text-center">
+                                {cash ? (
+                                  <span className="inline-flex items-center justify-center whitespace-nowrap rounded-full bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-bold text-sky-400">
+                                    Sin inventario
+                                  </span>
+                                ) : (
+                                  <span className={`inline-flex items-center justify-center whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${stock > 0 ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/10 text-rose-400'}`}>
+                                    {stock} disp.
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-2 py-1.5 text-center">
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={active}
+                                  aria-label={`${active ? 'Desactivar' : 'Activar'} ${prod.name}`}
+                                  title={active ? 'Desactivar producto' : 'Activar producto'}
+                                  onClick={() => handleToggleProductActive(prod)}
+                                  className={`inline-flex items-center gap-1.5 rounded-full border px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
+                                    active
+                                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'
+                                      : themeDark
+                                        ? 'border-slate-600 bg-slate-800 text-slate-400'
+                                        : 'border-slate-300 bg-slate-100 text-slate-500'
+                                  }`}
+                                >
+                                  <span className={`relative h-3 w-6 shrink-0 rounded-full transition-colors ${active ? 'bg-emerald-500' : themeDark ? 'bg-slate-600' : 'bg-slate-300'}`}>
+                                    <span className={`absolute top-0.5 h-2 w-2 rounded-full bg-white transition-all ${active ? 'left-[13px]' : 'left-0.5'}`} />
+                                  </span>
+                                  {active ? 'Activo' : 'Inactivo'}
+                                </button>
+                              </td>
+                              <td className="px-2 py-1.5">
+                                <div className="inline-flex items-center justify-end gap-0.5">
+                                  <button type="button"
+                                    onClick={() => {
+                                      if (isUserExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
+                                      setProductModal({ open: true, data: prod });
+                                    }}
+                                    title="Editar producto"
+                                    aria-label={`Editar ${prod.name}`}
+                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-emerald-500/10 hover:text-emerald-400 sm:h-7 sm:w-7"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button type="button"
+                                    onClick={() => {
+                                      if (isUserExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
+                                      const handleDelete = async () => {
+                                        const res = await fetch(`/api/products?id=${prod.id}`, {
+                                          method: 'DELETE',
+                                          headers: {
+                                            'Content-Type': 'application/json',
+                                            'x-user-id': currentUser.id
+                                          }
+                                        });
+                                        const d = await res.json();
+                                        if (d.success) {
+                                          notify(d.message);
+                                          fetchAllData();
+                                          setProductModal({ open: false, data: null });
+                                        } else {
+                                          notify(d.error || 'Error al eliminar producto', 'error');
+                                        }
+                                      };
+                                      if (confirm('¿Estás seguro de eliminar este producto?')) {
+                                        handleDelete();
+                                      }
+                                    }}
+                                    title="Eliminar producto"
+                                    aria-label={`Eliminar ${prod.name}`}
+                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-rose-400 transition-colors hover:bg-rose-500/10 hover:text-rose-300 sm:h-7 sm:w-7"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                    {!loading && sortedProducts.length === 0 && (
                       <tr>
-                        <td colSpan={6} className="py-10 px-4 text-center">
-                          <div className={`text-xs font-semibold ${themeDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                            {searchTerm ? 'No hay productos que coincidan con la búsqueda.' : 'No hay productos disponibles en stock.'}
+                        <td colSpan={7} className="px-4 py-8 text-center">
+                          <div className={`mx-auto flex h-9 w-9 items-center justify-center rounded-xl ${themeDark ? 'bg-slate-800 text-slate-400' : 'bg-slate-100 text-slate-500'}`}>
+                            <ShoppingBag className="w-4 h-4" />
                           </div>
-                          <div className="text-xs text-slate-400 mt-1">
-                            Los productos con stock agotado o ya financiados no se muestran en esta tabla.
-                          </div>
+                          <p className={`mt-2 text-xs font-semibold ${themeDark ? 'text-slate-200' : 'text-slate-800'}`}>
+                            {searchTerm ? 'No hay productos que coincidan con la búsqueda.' : 'No hay productos para mostrar.'}
+                          </p>
+                          <p className="mt-1 text-[11px] text-slate-400">
+                            {searchTerm ? 'Prueba con otro nombre o categoría.' : 'Registra un producto con stock o configura dinero en efectivo.'}
+                          </p>
                         </td>
                       </tr>
                     )}
@@ -7299,8 +7420,7 @@ export default function CrediFluxApp() {
                   name: fd.get('name'),
                   dni: fd.get('dni'),
                   phone: fd.get('phone'),
-                  address: fd.get('address'),
-                  notes: fd.get('notes')
+                  address: fd.get('address')
                 };
 
                 const res = await fetch('/api/clients', {
@@ -7348,7 +7468,10 @@ export default function CrediFluxApp() {
                     type="text"
                     name="dni"
                     required
-                    defaultValue={clientModal.data?.dni || ''}
+                    inputMode="numeric"
+                    maxLength={12}
+                    defaultValue={formatDni(clientModal.data?.dni || '')}
+                    onChange={(e) => { e.target.value = formatDni(e.target.value); }}
                     placeholder="V-19.123.456"
                     className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`}
                   />
@@ -7360,8 +7483,11 @@ export default function CrediFluxApp() {
                     type="tel"
                     name="phone"
                     autoComplete="tel"
-                    defaultValue={clientModal.data?.phone || ''}
-                    placeholder="+58 414-1234567"
+                    inputMode="numeric"
+                    maxLength={12}
+                    defaultValue={formatPhone(clientModal.data?.phone || '')}
+                    onChange={(e) => { e.target.value = formatPhone(e.target.value); }}
+                    placeholder="0412-1234567"
                     className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`}
                   />
                 </div>
@@ -7382,18 +7508,6 @@ export default function CrediFluxApp() {
 
               <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-3 text-xs leading-relaxed text-emerald-400/90">
                 El <strong>nivel de confianza</strong> y el comportamiento de pago se calculan automáticamente a partir del historial de cuotas del cliente. El administrador define los umbrales globales en Ajustes.
-              </div>
-
-              <div>
-                <label htmlFor="client-notes" className="block text-slate-300 font-semibold mb-1">Notas / Observaciones</label>
-                <textarea
-                  id="client-notes"
-                  name="notes"
-                  rows={2}
-                  defaultValue={clientModal.data?.notes || ''}
-                  placeholder="Detalles sobre actividad económica o referencias..."
-                  className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`}
-                />
               </div>
 
               <div className="pt-2 flex justify-end gap-2">
@@ -7446,7 +7560,9 @@ export default function CrediFluxApp() {
           return { ...item, product: prod, quantity: qty, subtotal: (Number(prod?.costPrice) || 0) * qty };
         });
         const availableProducts = (products || []).filter(p =>
-          (Number(p.stock) || 0) > 0 || productItems.some(it => String(it.productId) === String(p.id))
+          isCashProduct(p)
+          || (Number(p.stock) || 0) > 0
+          || productItems.some(it => String(it.productId) === String(p.id))
         );
         const base = Number(draft.principal) || 0;
         const down = Number(draft.downPayment) || 0;
@@ -7503,8 +7619,8 @@ export default function CrediFluxApp() {
                 const payload = isEdit ? condiciones : {
                   clientId: draft.clientId,
                   type: draft.type,
-                  // El producto DINERO también se envía: es un ítem de catálogo
-                  // cuyo stock se descuenta al registrar el financiamiento.
+                  // El producto DINERO también se envía como ítem de catálogo,
+                  // pero su stock no se valida ni se descuenta.
                   productId: productItems[0]?.productId || null,
                   items: productItems.map(item => ({ productId: item.productId, quantity: Number(item.quantity) || 1 })),
                   principal: Number(base) || 0,
@@ -7974,7 +8090,8 @@ export default function CrediFluxApp() {
                   name: fd.get('name'),
                   costPrice: fd.get('costPrice'),
                   stock: fd.get('stock'),
-                  isCash: fd.get('isCash') === 'on',
+                  isCash: productFormIsCash,
+                  isActive: productFormIsActive,
                   installmentRates,
                 };
 
@@ -8014,12 +8131,14 @@ export default function CrediFluxApp() {
               </div>
 
               <div>
-                <label className="block text-slate-300 font-semibold mb-1">Costo Adquisición ($) *</label>
+                <label className="block text-slate-300 font-semibold mb-1">
+                  {productFormIsCash ? 'Monto base sugerido ($) (opcional)' : 'Costo Adquisición ($) *'}
+                </label>
                 <input
                   type="number"
                   step="any"
                   name="costPrice"
-                  required
+                  required={!productFormIsCash}
                   value={productFormCost}
                   onChange={(e) => setProductFormCost(e.target.value)}
                   placeholder="650"
@@ -8034,24 +8153,72 @@ export default function CrediFluxApp() {
                 </p>
               </div>
 
+              {productFormIsCash ? (
+                <div className="rounded-xl border border-sky-500/20 bg-sky-500/5 px-3 py-2.5 text-[11px] text-sky-300/90 leading-relaxed">
+                  El dinero en efectivo <span className="font-semibold">no usa inventario</span>: no se valida ni se descuenta stock.
+                  El solicitante captura libremente el monto. Para que aparezca en el formulario público, mantén el producto
+                  <span className="font-semibold"> Activo</span> y configura al menos una tasa de interés (2 a 6 cuotas).
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-slate-300 font-semibold mb-1">Cantidad en Inventario (Stock)</label>
+                  <input
+                    type="number"
+                    name="stock"
+                    defaultValue={productModal.data?.stock ?? 1}
+                    className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`}
+                  />
+                </div>
+              )}
+
               <div>
-                <label className="block text-slate-300 font-semibold mb-1">Cantidad en Inventario (Stock)</label>
-                <input
-                  type="number"
-                  name="stock"
-                  defaultValue={productModal.data?.stock ?? 1}
-                  className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`}
-                />
+                <p className="block text-slate-300 font-semibold mb-1">Tipo de producto</p>
+                <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Tipo de producto">
+                  {[
+                    { value: false, label: 'Producto físico', hint: 'Usa inventario' },
+                    { value: true, label: 'Dinero en efectivo', hint: 'Monto libre, sin stock' },
+                  ].map((option) => {
+                    const selected = productFormIsCash === option.value;
+                    return (
+                      <label
+                        key={String(option.value)}
+                        className={`flex flex-col gap-0.5 rounded-xl border px-3 py-2 cursor-pointer text-xs ${
+                          selected
+                            ? `border-sky-500/60 bg-sky-500/10 ${themeDark ? 'text-sky-300' : 'text-sky-700'}`
+                            : settingsFieldTheme
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="isCash"
+                          value={String(option.value)}
+                          checked={selected}
+                          onChange={() => setProductFormIsCash(option.value)}
+                          className="sr-only"
+                        />
+                        <span className="font-semibold">{option.label}</span>
+                        <span className="text-[10px] text-slate-400">{option.hint}</span>
+                      </label>
+                    );
+                  })}
+                </div>
               </div>
 
-              <label className="flex items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-900/40 px-3 py-2 text-slate-200 cursor-pointer">
+              <label className="flex items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-3 py-2 text-slate-200 cursor-pointer">
+                <span>
+                  <span className="block font-semibold">Disponibilidad</span>
+                  <span className="block text-[11px] text-slate-400">
+                    Activo: visible y disponible para nuevas solicitudes · Inactivo: oculto del formulario público
+                  </span>
+                </span>
                 <input
                   type="checkbox"
-                  name="isCash"
-                  defaultChecked={Boolean(productModal.data?.isCash)}
-                  className="h-4 w-4 accent-emerald-500 rounded"
+                  role="switch"
+                  name="isActive"
+                  checked={productFormIsActive}
+                  onChange={(e) => setProductFormIsActive(e.target.checked)}
+                  className="h-5 w-5 shrink-0 accent-emerald-500 rounded"
                 />
-                <span className="font-semibold">Es dinero en efectivo (Efectivo / Capital)</span>
               </label>
 
               <div className="rounded-xl border border-slate-700/80 bg-slate-900/40 p-3 space-y-2">

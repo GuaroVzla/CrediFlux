@@ -164,6 +164,20 @@ describe('/api/lead-requests', () => {
     }), { ownerId: null })
   })
 
+  it('devuelve el ID persistido (UUID) para aprobar la fila real desde el dashboard', async () => {
+    mocks.insertPublicLead.mockImplementation(async (lead: any) => ({ ...lead, id: 'uuid-persistido' }))
+
+    const res: any = await POST(new Request('http://localhost/api/lead-requests', {
+      method: 'POST',
+      body: JSON.stringify(leadInput),
+      headers: { 'Content-Type': 'application/json' },
+    }))
+    const body = await res.json()
+
+    expect(res.status).toBe(201)
+    expect(body.leadId).toBe('uuid-persistido')
+  })
+
   it('guarda la cantidad solicitada de DINERO con el estimado multiplicado', async () => {
     const cashProduct = {
       ...product,
@@ -190,6 +204,52 @@ describe('/api/lead-requests', () => {
       totalAmount: 2600,
       installmentAmount: 650,
     }), { ownerId: null })
+  })
+
+  it('guarda el monto libre de DINERO aunque no haya stock', async () => {
+    const cashProduct = {
+      id: 'prod_cash',
+      name: 'Dinero en efectivo',
+      costPrice: 0,
+      stock: 0,
+      isCash: true,
+      isActive: true,
+      installmentRates: { '2': 10 },
+    }
+    mocks.getPublicLeadCatalog.mockResolvedValue({ products: [cashProduct], ownerId: 'usr_1', mode: 'supabase' })
+
+    const res: any = await POST(new Request('http://localhost/api/lead-requests', {
+      method: 'POST',
+      body: JSON.stringify({ ...leadInput, productId: 'prod_cash', installmentCount: 2, downPayment: 50, requestedAmount: 750 }),
+      headers: { 'Content-Type': 'application/json' },
+    }))
+    const body = await res.json()
+    expect(res.status).toBe(201)
+    expect(body.success).toBe(true)
+    expect(mocks.insertPublicLead).toHaveBeenCalledWith(expect.objectContaining({
+      productId: 'prod_cash',
+      quantity: 1,
+      principal: 750,
+      totalAmount: 850,
+      installmentAmount: 425,
+      metadata: expect.objectContaining({ requestedAmount: 750 }),
+    }), { ownerId: null })
+  })
+
+  it('rechaza el producto inactivo aunque sea efectivo con stock', async () => {
+    mocks.getPublicLeadCatalog.mockResolvedValue({
+      products: [{ ...product, id: 'prod_cash', isCash: true, isActive: false }],
+      ownerId: 'usr_1',
+      mode: 'supabase',
+    })
+    const res: any = await POST(new Request('http://localhost/api/lead-requests', {
+      method: 'POST',
+      body: JSON.stringify({ ...leadInput, productId: 'prod_cash', requestedAmount: 500 }),
+      headers: { 'Content-Type': 'application/json' },
+    }))
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toBe('El producto seleccionado no está disponible')
+    expect(mocks.insertPublicLead).not.toHaveBeenCalled()
   })
 
   it('rechaza una cantidad superior al stock disponible', async () => {
@@ -264,6 +324,43 @@ describe('/api/lead-requests', () => {
     expect(db.leads[0].status).toBe('rechazada')
     expect(db.leads[0].notes).toContain('Rechazo: No cumple')
     expect(db.clients).toHaveLength(0)
+  })
+
+  it('explica un ID desfasado que no existe en la base de datos', async () => {
+    const res: any = await PATCH(new Request('http://localhost/api/lead-requests', {
+      method: 'PATCH',
+      body: JSON.stringify({ id: 'lead_fantasma', decision: 'approve' }),
+    }))
+    const body = await res.json()
+
+    expect(res.status).toBe(404)
+    expect(body.error).toContain('lead_fantasma')
+    expect(body.error).toContain('recarga la vista')
+    expect(mocks.saveStateForRequest).not.toHaveBeenCalled()
+  })
+
+  it('informa el estado si un ID viejo corresponde a una solicitud ya resuelta por cédula', async () => {
+    mocks.getStateForRequest.mockResolvedValue(makeDb([makeLead({ status: 'aprobada' })]))
+
+    const res: any = await PATCH(new Request('http://localhost/api/lead-requests', {
+      method: 'PATCH',
+      body: JSON.stringify({ id: 'lead_viejo', decision: 'approve', dni: 'V-12345678' }),
+    }))
+    const body = await res.json()
+
+    expect(res.status).toBe(409)
+    expect(body.error).toContain('ya fue resuelta')
+    expect(body.status).toBe('aprobada')
+  })
+
+  it('rechaza decisiones inválidas con un mensaje específico', async () => {
+    const res: any = await PATCH(new Request('http://localhost/api/lead-requests', {
+      method: 'PATCH',
+      body: JSON.stringify({ id: 'lead_1', decision: 'otro' }),
+    }))
+
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toBe('Decisión inválida: usa aprobar o rechazar')
   })
 
   it('bloquea decisiones de otros usuarios y solicitudes ya resueltas', async () => {

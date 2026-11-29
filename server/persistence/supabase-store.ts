@@ -101,7 +101,7 @@ function badRequest(error: { message: string } | null, context: string) {
 const SCOPED_COLUMNS: Record<string, string> = {
   clients: 'id, user_id, name, dni, phone, address, trust_level, credit_limit, notes, is_active, created_at, updated_at',
   lead_requests: 'id, user_id, name, dni, phone, address, product_id, product_name, quantity, down_payment, installment_count, interest_rate, principal, estimated_total, estimated_installment, status, notes, decided_at, decided_by, client_id, loan_id, metadata, created_at, updated_at',
-  products: 'id, user_id, name, category, is_cash, installment_rates, cost_price, sale_price, profit_margin_percent, manual_sale_price, stock, created_at, updated_at',
+  products: 'id, user_id, name, category, is_cash, installment_rates, is_active, cost_price, sale_price, profit_margin_percent, manual_sale_price, stock, created_at, updated_at',
   loans: 'id, user_id, client_id, client_name, type, product_id, product_name, principal, down_payment, financed_amount, interest_rate, total_amount, installment_count, installment_amount, frequency, start_date, notes, status, archived, archived_at, archive_reason, final_status, metadata, created_at, updated_at',
   loan_installments: 'id, loan_id, installment_number, due_date, amount, paid, paid_date, receipt_ref',
   payments: 'id, user_id, loan_id, client_id, installment_number, amount, payment_date, metadata, method, reference, notes, created_at, updated_at',
@@ -504,6 +504,7 @@ function mapProduct(row: AnyRecord) {
     profitMarginPercent: num(row.profit_margin_percent),
     manualSalePrice: Boolean(row.manual_sale_price),
     stock: int(row.stock),
+    isActive: row.is_active !== false,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -970,6 +971,7 @@ function productRow(userId: string, product: AnyRecord) {
     profit_margin_percent: num(product.profitMarginPercent),
     manual_sale_price: Boolean(product.manualSalePrice),
     stock: int(product.stock),
+    is_active: product.isActive !== false,
   };
 }
 

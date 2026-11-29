@@ -34,7 +34,7 @@ function publicErrorResponse(error, fallback) {
   );
 }
 
-/** Catálogo público: sólo productos con existencia y cuotas con tasa activa. */
+/** Catálogo público: productos activos (efectivo sin exigir existencia). */
 export async function GET(request) {
   try {
     const ownerId = requireLeadLinkOwner(refFromRequest(request));
@@ -47,6 +47,7 @@ export async function GET(request) {
         costPrice: Number(p.costPrice) || 0,
         stock: Number(p.stock) || 0,
         isCash: Boolean(p.isCash),
+        isActive: p.isActive !== false,
         plans: activePlans(p).map((plan) => ({
           cuotas: plan.cuotas,
           rate: plan.rate,
@@ -73,7 +74,9 @@ export async function POST(request) {
     }
 
     const { value, product } = validated;
-    const estimate = computeLeadEstimate(product, value.installmentCount, value.downPayment, value.quantity);
+    const estimate = computeLeadEstimate(
+      product, value.installmentCount, value.downPayment, value.quantity, value.principal
+    );
     const now = new Date().toISOString();
     const lead = {
       id: `lead_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`,
@@ -99,16 +102,21 @@ export async function POST(request) {
       decidedBy: null,
       clientId: null,
       loanId: null,
-      metadata: { source: ref ? 'public_link' : 'public_form' },
+      metadata: {
+        source: ref ? 'public_link' : 'public_form',
+        ...(product.isCash ? { requestedAmount: estimate.principal } : {}),
+      },
       createdAt: now,
       updatedAt: now,
     };
 
-    await insertPublicLead(lead, { ownerId });
+    // La persistencia puede reasignar el ID (en Supabase `lead_*` -> UUID).
+    // Se devuelve el ID guardado para que el dashboard apruebe la fila real.
+    const savedLead = await insertPublicLead(lead, { ownerId });
     return NextResponse.json({
       success: true,
       message: 'Solicitud enviada. Un administrador la revisará y se pondrá en contacto contigo.',
-      leadId: lead.id,
+      leadId: String(savedLead?.id || lead.id),
     }, { status: 201 });
   } catch (error) {
     console.error('Lead requests POST error:', error);
@@ -139,25 +147,48 @@ export async function PATCH(request) {
 
     const body = await request.json();
     const decision = body?.decision === 'approve' || body?.decision === 'reject' ? body.decision : null;
-    if (!body?.id || !decision) {
+    if (!body?.id) {
       return NextResponse.json(
-        { success: false, error: 'Solicitud y decisión requeridas' },
+        { success: false, error: 'Identificador de solicitud requerido' },
+        { status: 400 }
+      );
+    }
+    if (!decision) {
+      return NextResponse.json(
+        { success: false, error: 'Decisión inválida: usa aprobar o rechazar' },
         { status: 400 }
       );
     }
 
-    const lead = (db.leads || []).find((l) => String(l.id) === String(body.id));
+    const requestedId = String(body.id);
+    const lead = (db.leads || []).find((l) => String(l.id) === requestedId);
+    const dniKey = normalizeDni(lead?.dni ?? body?.dni);
     if (!lead) {
-      return NextResponse.json({ success: false, error: 'Solicitud no encontrada' }, { status: 404 });
+      // Un ID desfasado (p. ej. el `lead_*` interno frente al UUID persistido)
+      // debe explicarse; si la cédula ya tiene una decisión, se reporta ese estado.
+      const resolvedByDni = dniKey
+        ? (db.leads || []).find((l) => normalizeDni(l.dni) === dniKey && l.status !== 'pendiente')
+        : null;
+      return NextResponse.json({
+        success: false,
+        error: resolvedByDni
+          ? `La solicitud de ${resolvedByDni.name || 'este solicitante'} ya fue resuelta (${resolvedByDni.status}). Recarga la vista para ver el estado actual.`
+          : `No se encontró la solicitud con ID ${requestedId}. Puede haber sido eliminada, ya procesada o no pertenecer a tu usuario; recarga la vista e inténtalo de nuevo.`,
+        ...(resolvedByDni ? { leadId: resolvedByDni.id, status: resolvedByDni.status } : {}),
+      }, { status: resolvedByDni ? 409 : 404 });
     }
     if (!canAccessRecord(user, lead)) {
       return NextResponse.json({ success: false, error: 'No autorizado para resolver esta solicitud' }, { status: 403 });
     }
     if (lead.status !== 'pendiente') {
-      return NextResponse.json({ success: false, error: 'La solicitud ya fue resuelta' }, { status: 409 });
+      return NextResponse.json({
+        success: false,
+        error: `La solicitud ya fue resuelta (${lead.status}). Recarga la vista para ver el estado actual.`,
+        leadId: lead.id,
+        status: lead.status,
+      }, { status: 409 });
     }
 
-    const dniKey = normalizeDni(lead.dni);
     const decisionNotes = String(body?.notes || '').trim().slice(0, 1000);
     const now = new Date().toISOString();
     let client = null;
@@ -204,7 +235,13 @@ export async function PATCH(request) {
       ? activePlans(product).find((p) => p.cuotas === Number(lead.installmentCount)) || null
       : null;
 
-    await saveStateForRequest(request, db);
+    const saved = await saveStateForRequest(request, db);
+    if (saved === false) {
+      return NextResponse.json(
+        { success: false, error: 'La solicitud se resolvió en memoria pero no se pudo guardar. Inténtalo de nuevo.' },
+        { status: 500 }
+      );
+    }
     return NextResponse.json({
       success: true,
       message: decision === 'approve'

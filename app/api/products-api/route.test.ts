@@ -140,6 +140,34 @@ describe('POST /api/products-api', () => {
     })
   })
 
+  it('guarda el switch Activo/Inactivo (default activo)', async () => {
+    const db = makeDb()
+    mocks.getStateForRequest.mockResolvedValue(db)
+
+    const created: any = await POST(postRequest({ name: 'Dinero en efectivo', isCash: true, costPrice: 0 }))
+    expect((await created.json()).product).toMatchObject({ isActive: true, isCash: true })
+
+    const updated: any = await POST(postRequest({ id: 'prod_1', name: 'Laptop', isActive: false }))
+    const body = await updated.json()
+    expect(updated.status).toBe(200)
+    expect(body.product).toMatchObject({ isActive: false, name: 'Laptop' })
+  })
+
+  it('respeta la bandera explícita isCash aunque el nombre o categoría digan efectivo', async () => {
+    mocks.getStateForRequest.mockResolvedValue(makeDb())
+
+    const res: any = await POST(postRequest({
+      name: 'Dinero en efectivo',
+      category: 'Efectivo',
+      isCash: false,
+      costPrice: 100,
+    }))
+    const body = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(body.product).toMatchObject({ isCash: false, category: 'Efectivo' })
+  })
+
   it('rechaza un producto sin nombre', async () => {
     mocks.getStateForRequest.mockResolvedValue(makeDb())
 

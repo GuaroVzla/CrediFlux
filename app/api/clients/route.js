@@ -1,5 +1,13 @@
 import { NextResponse } from 'next/server';
 import {
+  DNI_ERROR,
+  PHONE_ERROR,
+  formatDni,
+  formatPhone,
+  isValidDni,
+  isValidPhone,
+} from '@/shared/lib/contact-masks.js';
+import {
   computeLoanStatus, normalizeDni, checkWritePermission, getRequestUser, canAccessRecord,
   getStateForRequest, saveStateForRequest, buildClientsBody, normalizeDashboardState,
 } from '@/modules/clients/service';
@@ -35,7 +43,7 @@ export async function POST(request) {
     }
 
     const body = await request.json();
-    const { id, name, dni, phone, address, notes, action, blacklistId } = body;
+    const { id, name, dni, phone, address, action, blacklistId } = body;
 
     // Reincorporación de un cliente desde la Lista Negra
     if (action === 'restore') {
@@ -93,6 +101,15 @@ export async function POST(request) {
     if (!name || !dni) {
       return NextResponse.json({ success: false, error: 'Nombre y Cédula/DNI son obligatorios' }, { status: 400 });
     }
+    if (!isValidDni(dni)) {
+      return NextResponse.json({ success: false, error: DNI_ERROR }, { status: 400 });
+    }
+    if (phone && !isValidPhone(phone)) {
+      return NextResponse.json({ success: false, error: PHONE_ERROR }, { status: 400 });
+    }
+    // Se guarda el valor formateado: el mismo que se muestra y se edita.
+    const formattedDni = formatDni(dni);
+    const formattedPhone = phone ? formatPhone(phone) : '';
 
     // Bloquear creación/edición con una cédula restringida en Lista Negra (scoped por usuario)
     const dniKey = normalizeDni(dni);
@@ -125,10 +142,9 @@ export async function POST(request) {
       db.clients[idx] = {
         ...db.clients[idx],
         name: name.trim(),
-        dni: dni.trim(),
-        phone: phone ? phone.trim() : '',
-        address: address ? address.trim() : '',
-        notes: notes ? notes.trim() : ''
+        dni: formattedDni,
+        phone: formattedPhone,
+        address: address ? address.trim() : ''
       };
       await saveStateForRequest(request, db);
       return NextResponse.json({ success: true, message: 'Cliente actualizado', client: db.clients[idx] });
@@ -140,12 +156,11 @@ export async function POST(request) {
         id: 'cli_' + Date.now(),
         userId: ownerId,
         name: name.trim(),
-        dni: dni.trim(),
-        phone: phone ? phone.trim() : '',
+        dni: formattedDni,
+        phone: formattedPhone,
         address: address ? address.trim() : '',
         trustLevel: 'Medio',
         creditLimit: 500,
-        notes: notes ? notes.trim() : '',
         createdAt: new Date().toISOString()
       };
       db.clients.unshift(newClient);
