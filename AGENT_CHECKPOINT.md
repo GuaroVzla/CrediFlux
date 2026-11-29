@@ -28,8 +28,11 @@
 
 ## Commit / publicación
 - Commit `2b775` en `main`: `fix: flujo de solicitudes, KPI reactivo, montos e inventario` (16 archivos, 393 inserciones / 87 eliminaciones).
-- Push a `https://github.com/GuaroVzla/CrediFlux.git` OK: `aefbd..2b775  main -> main`.
-- Deploy no solicitado.
+- Commit `e290e`: `docs: actualizar checkpoint con commit y push`.
+- Push a `https://github.com/GuaroVzla/CrediFlux.git` OK: `aefbd..e290e  main -> main`.
+- Deploy en Vercel **completado**: commit `e290e8ba` → deployment `dpl_7ehNHfzU2iVMQRVRYY1zcDSzBi7A` (`crediflux-qlzl4ln7u-oswaldo-serrano.vercel.app`), estado `READY`, alias `crediflux-app.vercel.app` y `proyectoricardo.vercel.app`.
+- GitHub Check `Vercel`: `success` ("Deployment has completed").
+- `GET https://crediflux-app.vercel.app/api/health`: `ok: true`, `mode: supabase`, `encryptionAtRest: true`.
 
 ## Próximo paso inmediato (Next Action)
-- Ninguno: tarea cerrada y publicada en `main`. Si se solicita deploy o una corrección nueva, crear un ID de tarea nuevo.
+- Ninguno: tarea cerrada, commiteada, pusheada y desplegada en producción. Si se solicita una corrección nueva, crear un ID de tarea nuevo.
