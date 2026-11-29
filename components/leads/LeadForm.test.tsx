@@ -59,9 +59,10 @@ describe('LeadForm', () => {
     fireEvent.change(screen.getByLabelText(/Cantidad de cuotas/), { target: { value: '4' } })
     fireEvent.change(screen.getByLabelText(/Abono inicial/), { target: { value: '200' } })
 
-    // Principal + 20% interés - abono = $1,000.00; 4 cuotas de $250.00
+    // Principal + 20% interés - abono = $1,000.00; el interés es $200.00
     expect(screen.getAllByText('$1,000.00').length).toBeGreaterThan(1)
-    expect(screen.getByText('$250.00')).toBeInTheDocument()
+    expect(screen.getByText('$200.00')).toBeInTheDocument()
+    expect(screen.getByText('-$200.00')).toBeInTheDocument()
   })
 
   it('muestra el campo Cantidad y recalcula el resumen para productos DINERO', () => {
@@ -75,7 +76,16 @@ describe('LeadForm', () => {
     expect(screen.getByText('$3,000.00')).toBeInTheDocument()
     expect(screen.getByText('$600.00')).toBeInTheDocument()
     expect(screen.getByText('$5,400.00')).toBeInTheDocument()
-    expect(screen.getByText('$1,350.00')).toBeInTheDocument()
+    expect(screen.queryByText('Cantidad')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Cuota estimada/)).not.toBeInTheDocument()
+  })
+
+  it('no muestra las filas de Cantidad ni Cuota estimada en el resumen', () => {
+    render(<LeadForm products={products} />)
+
+    expect(screen.getByText('Resumen de tu solicitud')).toBeInTheDocument()
+    expect(screen.queryByText('Cantidad')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Cuota estimada/)).not.toBeInTheDocument()
   })
 
   it('muestra el desglose DINERO exacto: $1,000 al 5% en 2 cuotas', () => {

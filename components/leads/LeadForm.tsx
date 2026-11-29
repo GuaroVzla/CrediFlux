@@ -51,7 +51,6 @@ export default function LeadForm({ products, refToken = '' }: Props) {
   const rawDown = Number(form.downPayment);
   const down = Number.isFinite(rawDown) && rawDown > 0 ? Math.min(rawDown, principal) : 0;
   const total = round2(principal + interestAmount - down);
-  const perInstallment = count > 0 ? round2(total / count) : 0;
 
   const patch = (key: keyof typeof form, value: string) => {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -105,6 +104,36 @@ export default function LeadForm({ products, refToken = '' }: Props) {
         return;
       }
       setSent({ leadId: data.leadId, message: data.message });
+      // Notificar a otras pestañas (dashboard) que se creó una nueva solicitud
+      // pública para que se refleje inmediatamente en el KPI sin recargar.
+      // La API solo devuelve { success, message, leadId }, así que reconstruimos
+      // el objeto lead con los datos del formulario antes de difundirlo.
+      if (typeof window !== 'undefined' && typeof window.BroadcastChannel !== 'undefined') {
+        const bc = new window.BroadcastChannel('crediflux-leads');
+        try {
+          bc.postMessage({
+            type: 'lead-created',
+            lead: {
+              id: data.leadId,
+              name: form.name,
+              dni: form.dni,
+              phone: form.phone,
+              address: form.address,
+              productId: form.productId,
+              productName: product?.name || 'Producto',
+              quantity,
+              interestRate: Number(plan?.rate) || 0,
+              installmentCount: count,
+              totalAmount: total,
+              downPayment: down,
+              status: 'pendiente',
+              createdAt: new Date().toISOString(),
+            },
+          });
+        } finally {
+          bc.close();
+        }
+      }
     } catch {
       setError('No se pudo conectar con el servidor. Intenta nuevamente.');
     } finally {
@@ -191,31 +220,36 @@ export default function LeadForm({ products, refToken = '' }: Props) {
         </div>
       </section>
 
-      <section className="rounded-2xl border border-emerald-500/25 bg-emerald-500/5 p-4 sm:p-5">
-        <h2 className="mb-3 text-xs font-bold uppercase tracking-wide text-emerald-300">Resumen de tu solicitud</h2>
-        <dl className="grid gap-2 text-xs sm:grid-cols-2 sm:text-sm">
-          {isCash ? (
-            <>
-              <div className="flex justify-between gap-3"><dt className="text-slate-400">Interés a pagar por cuota</dt><dd className="font-semibold tabular-nums text-amber-300">{fmtUsd(interestPerInstallment)}</dd></div>
-              <div className="flex justify-between gap-3"><dt className="text-slate-400">Monto base de préstamo</dt><dd className="font-semibold tabular-nums text-slate-100">{fmtUsd(principal)}</dd></div>
-              <div className="flex justify-between gap-3 border-t border-emerald-500/20 pt-2 sm:col-span-2"><dt className="font-semibold text-slate-300">Total a pagar (Capital + Intereses)</dt><dd className="font-bold tabular-nums text-emerald-300">{fmtUsd(total)}</dd></div>
-            </>
-          ) : (
-            <>
-              <div className="flex justify-between gap-3"><dt className="text-slate-400">Monto del producto</dt><dd className="font-semibold tabular-nums text-slate-100">{fmtUsd(principal)}</dd></div>
-              <div className="flex justify-between gap-3"><dt className="text-slate-400">Interés ({rate}%)</dt><dd className="font-semibold tabular-nums text-amber-300">{fmtUsd(interestAmount)}</dd></div>
-              <div className="flex justify-between gap-3 border-t border-emerald-500/20 pt-2 sm:col-span-2"><dt className="font-semibold text-slate-300">Monto de las cuotas</dt><dd className="font-bold tabular-nums text-emerald-300">{fmtUsd(total)}</dd></div>
-            </>
-          )}
-          {down > 0 && <div className="flex justify-between gap-3"><dt className="text-slate-400">Abono inicial</dt><dd className="font-semibold tabular-nums text-slate-100">-{fmtUsd(down)}</dd></div>}
-          {isCash && quantity > 1 && <div className="flex justify-between gap-3"><dt className="text-slate-400">Cantidad</dt><dd className="font-semibold tabular-nums text-slate-100">{quantity}</dd></div>}
-          <div className="flex justify-between gap-3 sm:col-span-2"><dt className="text-slate-400">Cuota estimada ({count} pagos)</dt><dd className="font-bold tabular-nums text-emerald-300">{fmtUsd(perInstallment)}</dd></div>
-        </dl>
-        <div className="mt-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] leading-relaxed text-amber-200 sm:text-xs">
-          <p className="font-semibold">{PAYMENT_NOTICE}</p>
-          <p className="mt-1 text-slate-300">
-            Tu solicitud quedará sujeta a aprobación. Al aprobarla, el administrador define la frecuencia de pago y la fecha de inicio; con esos datos se calculan las fechas de vencimiento de cada cuota.
-          </p>
+      <section className="overflow-hidden rounded-2xl border border-emerald-500/25 bg-emerald-500/5">
+        <header className="flex items-center gap-2.5 border-b border-emerald-500/20 px-4 py-3 sm:px-5">
+          <span aria-hidden="true" className="h-4 w-1 shrink-0 rounded-full bg-emerald-400" />
+          <h2 className="text-xs font-bold uppercase tracking-wide text-emerald-300 sm:text-sm">Resumen de tu solicitud</h2>
+        </header>
+        <div className="px-4 py-4 sm:px-5 sm:py-5">
+          <dl className="grid gap-2.5 text-xs sm:text-sm">
+            {isCash ? (
+              <>
+                <div className="flex items-baseline justify-between gap-4"><dt className="text-slate-400">Interés a pagar por cuota</dt><dd className="text-right font-semibold tabular-nums text-amber-300">{fmtUsd(interestPerInstallment)}</dd></div>
+                <div className="flex items-baseline justify-between gap-4"><dt className="text-slate-400">Monto base de préstamo</dt><dd className="text-right font-semibold tabular-nums text-slate-100">{fmtUsd(principal)}</dd></div>
+              </>
+            ) : (
+              <>
+                <div className="flex items-baseline justify-between gap-4"><dt className="text-slate-400">Monto del producto</dt><dd className="text-right font-semibold tabular-nums text-slate-100">{fmtUsd(principal)}</dd></div>
+                <div className="flex items-baseline justify-between gap-4"><dt className="text-slate-400">Interés ({rate}%)</dt><dd className="text-right font-semibold tabular-nums text-amber-300">{fmtUsd(interestAmount)}</dd></div>
+              </>
+            )}
+            {down > 0 && <div className="flex items-baseline justify-between gap-4"><dt className="text-slate-400">Abono inicial</dt><dd className="text-right font-semibold tabular-nums text-slate-100">-{fmtUsd(down)}</dd></div>}
+            <div className="mt-2 flex items-baseline justify-between gap-4 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-3 sm:px-4">
+              <dt className="text-xs font-semibold text-slate-200 sm:text-sm">{isCash ? 'Total a pagar (Capital + Intereses)' : 'Monto de las cuotas'}</dt>
+              <dd className="text-lg font-bold tabular-nums text-emerald-300 sm:text-xl">{fmtUsd(total)}</dd>
+            </div>
+          </dl>
+          <div className="mt-4 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] p-3 text-[11px] leading-relaxed sm:text-xs">
+            <p className="font-semibold text-amber-200">{PAYMENT_NOTICE}</p>
+            <p className="mt-1 text-slate-400">
+              Tu solicitud quedará sujeta a aprobación. Al aprobarla, el administrador define la frecuencia de pago y la fecha de inicio; con esos datos se calculan las fechas de vencimiento de cada cuota.
+            </p>
+          </div>
         </div>
       </section>
 

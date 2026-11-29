@@ -185,7 +185,10 @@ export async function PATCH(request) {
         };
         db.clients.unshift(client);
       }
-      lead.status = 'aprobada';
+      // No se pasa a 'aprobada' todavía: la solicitud debe seguir visible en
+      // el KPI de pendientes hasta que se genere el contrato (POST /api/loans
+      // con leadId) o se rechace explícitamente.
+      lead.status = 'pendiente';
       lead.clientId = client.id;
     } else {
       lead.status = 'rechazada';

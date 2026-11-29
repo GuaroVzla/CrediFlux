@@ -19,7 +19,7 @@ const schedule = (amount = 400, count = 4): AbonoInstallment[] => (
 const cashProduct = { id: 'p1', name: 'DINERO', category: 'Efectivo', isCash: true, costPrice: 100, stock: 10 }
 
 describe('financiamientos de dinero — plan', () => {
-  it('genera un cronograma de solo interés y descuenta el stock del producto DINERO', () => {
+  it('genera un cronograma de solo interés sin descuento de stock de DINERO', () => {
     const plan = computeLoanPlan({
       type: 'dinero',
       manualPrincipal: 800,
@@ -40,8 +40,8 @@ describe('financiamientos de dinero — plan', () => {
     expect(plan.interestAmount).toBe(1600)
     expect(plan.items).toEqual([{ productId: 'p1', quantity: 8 }])
     expect(plan.productId).toBe('p1')
-    // La cantidad asignada se descuenta del inventario de DINERO.
-    expect(plan.stockDeltas).toEqual([{ productId: 'p1', delta: 8, name: 'DINERO' }])
+    // El préstamo de dinero no descuenta stock del producto DINERO.
+    expect(plan.stockDeltas).toEqual([])
   })
 
   it('no vuelve a descontar stock al editar un financiamiento de dinero', () => {
@@ -61,7 +61,9 @@ describe('financiamientos de dinero — plan', () => {
     expect(plan.stockDeltas).toEqual([])
   })
 
-  it('rechaza stock insuficiente de DINERO', () => {
+  it('no rechaza stock insuficiente de DINERO (no se valida stock en préstamos de dinero)', () => {
+    // Aunque la cantidad supere el stock disponible, no se lanza error porque
+    // los préstamos de dinero no descuentan ni validan stock de productos.
     expect(() => computeLoanPlan({
       type: 'dinero',
       manualPrincipal: 800,
@@ -72,7 +74,7 @@ describe('financiamientos de dinero — plan', () => {
       installmentCount: 4,
       frequency: 'mensual',
       startDate: '2026-01-01',
-    })).toThrow(/Stock insuficiente/i)
+    })).not.toThrow(/Stock insuficiente/i)
   })
 
   it('rechaza usar un producto físico para un financiamiento de dinero', () => {

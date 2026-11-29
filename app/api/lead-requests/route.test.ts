@@ -228,7 +228,8 @@ describe('/api/lead-requests', () => {
     expect(res.status).toBe(200)
     expect(body.success).toBe(true)
     expect(body.client).toMatchObject({ name: 'Ana Pérez', dni: 'V-12345678' })
-    expect(db.leads[0].status).toBe('aprobada')
+    // La solicitud sigue como 'pendiente' hasta que se genere el contrato.
+    expect(db.leads[0].status).toBe('pendiente')
     expect(db.leads[0].clientId).toBe(body.client.id)
     expect(body.product).toMatchObject({ id: 'prod_1', costPrice: 1000 })
     expect(body.plan).toEqual({ cuotas: 4, rate: 20 })

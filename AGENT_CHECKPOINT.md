@@ -3,32 +3,28 @@
 > Reglas completas: `AGENTS.md` → "Checkpoint de ejecución". Archivo conciso; sin logs.
 
 ## Estado actual
-- **ID / tarea:** `LEAD-LINK-TENANT-UI-1`
-- **Actualizado:** 2026-11-28T16:36:21-04:00 · **Modelo/agente:** Big Pickle (OpenCode)
-- **Estado general:** `completado` · publicado
+- **ID / tarea:** `CREDIFLUX-PERINSTALLMENT-FIX-1`
+- **Actualizado:** 2026-11-29T00:40:00-04:00 · **Modelo/agente:** Big Pickle (OpenCode)
+- **Estado general:** `completado` (sin commit/publicación solicitados)
 
 ## Plan (pasos atómicos)
 | # | Paso | Estado | Artefacto / resultado |
 |---|------|--------|-----------------------|
-| 1 | Leer checkpoint, guías Next.js y explorar dashboard/API/RLS actuales | completado | 3 informes de subagentes; guías `route-handlers.md` y `server-and-client-components.md` leídas |
-| 2 | Definir token único por usuario y resolverlo en el formulario público + API | completado | `server/leads/link-token.ts`, `app/api/lead-link/route.js`, `server/leads/public-store.ts`, `/api/lead-requests` |
-| 3 | Agregar botón "Link de Solicitud y Pagos" con modal y copia al portapapeles | completado | `app/page.jsx` |
-| 4 | Refactorizar UI pública compacta y aplicar desglose DINERO exacto + nota de fechas | completado | `app/solicitar/page.jsx`, `components/leads/LeadForm.tsx`, `modules/leads/lead-request.ts` |
-| 5 | Ajustar pruebas, correr suite y build | completado | `npx vitest run`: 35/35 archivos, 238/238 pruebas OK; `npm run build` OK |
-| 6 | Commit/push/deploy y verificación en producción multi-usuario | completado | Commit `1d57a` pusheado; Vercel `dpl_Bh9wjr91nZXhHbWqmbEAtPxRdUcm` READY en `https://crediflux-app.vercel.app`; UI móvil y aislamiento verificados |
+| 1 | Diagnosticar cálculo incorrecto de "Valor estimado por cuota" en Nuevo financiamiento (dinero) | completado | perInstallment = remainingAmount / cuotas daba $416.67 en lugar de $250 |
+| 2 | Corregir perInstallment para dinero: mostrar interés por cuota (base × tasa) | completado | `app/page.jsx:7473` - condicional isCashDraft |
+| 3 | Ejecutar pruebas y build | completado | `npm test`: 37/37, 251/251 OK; `npm run build` OK |
 
 ## Último paso ejecutado / punto exacto de corte
-- Verificación en producción: UI móvil (390×844) con `?ref=` válido mostró cantidad 3, `$0.15` interés/cuota, `$3.00` base, `$3.30` total, `$1.65` cuota, nota de vencimientos y `errors: []`.
-- Aislamiento: dos tokens de usuarios distintos devolvieron catálogos disjuntos (solo productos propios; token inválido → HTTP 400). Sin solicitudes de prueba enviadas a producción.
+- Corregido `app/page.jsx`: `perInstallment` ahora usa `base * (rate / 100)` cuando `isCashDraft` es true (dinero), mostrando solo el interés por cuota. Para productos se mantiene `remainingAmount / remainingInstallments`.
+- Con los valores del usuario (base $1,000, tasa 25%, 6 cuotas, dinero): perInstallment = $250.00 × 6.
 
 ## Decisiones clave y contexto
-- **Cálculo DINERO confirmado por el usuario:** tasa por período. Interés por cuota = capital × %; total de intereses = interés por cuota × cuotas; total = capital + intereses − abono. Ej. $1,000 al 5% en 2 cuotas => $50/cuota, $100 intereses, $1,100 total.
-- Token HMAC determinista `cf1.<base64url(user_id)>.<firma>` en `/solicitar?ref=...`; sin migración. Secreto: `LEAD_LINK_SECRET` → `SESSION_SIGNING_SECRET` → `SETTINGS_ENCRYPTION_KEY`.
-- `getPublicLeadCatalog({ownerId})` valida perfil activo y filtra productos por dueño; `insertPublicLead(lead,{ownerId})` escribe con ese dueño (service_role/RLS intacto).
-- Sin `ref`, el flujo legado queda igual (primer administrador activo) para no romper el enlace ya publicado.
-- El botón nuevo va junto a "Nuevo Financiamiento" en el tab Financiamientos y abre un modal con la URL + botón "Copiar"/"Copiado".
-- Se agregó `.env.example` con `LEAD_LINK_SECRET` opcional; rotarlo invalida los enlaces ya compartidos.
-- Scripts temporales de verificación y el archivo de entorno de producción descargado fueron eliminados tras validar.
+- Opción elegida (2 del usuario): "Valor estimado por cuota" muestra solo el interés por cuota en dinero, no el total dividido por cuotas.
+- Para productos físicos no hay cambio: sigue mostrando total restante / cuotas restantes.
+- No se necesitaron cambios en LoanCreateModal.tsx (recibe perInstallment como prop).
+
+## Archivos modificados
+- `app/page.jsx`: cálculo de perInstallment condicional por tipo de financiamiento
 
 ## Próximo paso inmediato (Next Action)
-- Ninguno: tarea cerrada. Si llega una petición nueva, crear un ID de tarea distinto en este archivo antes de tocar código.
+- Ninguno: tarea cerrada. Si se solicita commit/deploy, crear un ID de tarea nuevo.

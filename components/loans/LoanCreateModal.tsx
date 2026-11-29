@@ -502,7 +502,7 @@ export default function LoanCreateModal({
                 <div className="flex items-center justify-between gap-2 rounded-md bg-amber-500/10 px-2 py-1">
                   <span className="text-[11px] text-slate-300">Monto a financiar</span>
                   <span className="text-sm font-extrabold text-amber-400 tabular-nums">
-                    ${remainingAmount.toFixed(2)}
+                    ${base.toFixed(2)}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">

@@ -112,6 +112,36 @@ describe('M-009: page.jsx — invariantes de paginación y sesión', () => {
     expect(source).toContain('Nuevas solicitudes de financiamiento')
   })
 
+  it('preselecciona al solicitante aprobado resolviendo el cliente persistido', () => {
+    expect(source).toContain("import { resolveApprovedClient } from '@/shared/lib/client-preselection.js'")
+    expect(source).toContain('const freshData = await fetchAllData()')
+    expect(source).toContain('return { clients: Array.isArray(resClients?.clients) ? resClients.clients : [] }')
+    expect(source).toContain('const preselectedClient = resolveApprovedClient(approvedClient, freshData?.clients, lead.dni)')
+    expect(source).toContain("clientId: preselectedClient?.id || approvedClient?.id || lead.clientId || ''")
+    expect(source).toContain("clientId: '', type: 'producto'")
+  })
+
+  it('muestra cada solicitud pendiente con encabezado de cliente y detalle financiero', () => {
+    expect(source).toContain("({lead.dni})")
+    expect(source).toContain("mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs leading-snug")
+    expect(source).toContain("{lead.productName || 'Producto'}")
+    expect(source).toContain('Cantidad: {Number(lead.quantity) || 1}')
+    expect(source).toContain('{Number(lead.interestRate) || 0}% interés')
+    expect(source).toContain('{Number(lead.installmentCount) || 0} cuotas')
+    expect(source).toContain('Total esperado: {fmtUsd(lead.totalAmount)}')
+    expect(source).toContain('bg-emerald-50/70 border-emerald-200')
+    expect(source).not.toContain('Abono ${fmtUsd(lead.downPayment)}')
+  })
+
+  it('cuenta solo financiamientos activos en el botón "Ver financiamientos"', () => {
+    expect(source).toContain('Ver financiamientos ({activeLoans.length})')
+    expect(source).not.toContain('Ver financiamientos ({loans.length})')
+    // El contador usa la misma regla que la tabla de financiamientos activos.
+    expect(source).toContain("const isActiveLoan = (l) => Boolean(l) && !l.archived && l.status !== 'completado' && l.status !== 'archivado'")
+    expect(source).toContain('const active = loans.filter(isActiveLoan);')
+    expect(source).toContain('activeLoans: active,')
+  })
+
   it('expone el enlace único por usuario con botón Copiar y feedback', () => {
     expect(source).toContain('Link de Solicitud y Pagos')
     expect(source).toContain("fetch('/api/lead-link'")

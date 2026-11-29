@@ -83,7 +83,7 @@ function postRequest(body: unknown) {
 describe('POST /api/loans — financiamiento de dinero', () => {
   beforeEach(() => vi.clearAllMocks())
 
-  it('descuenta el stock del producto DINERO y registra el capital pendiente', async () => {
+  it('NO descuenta el stock del producto DINERO (solo se descuenta stock de productos físicos)', async () => {
     const db = makeDb()
     db.products = [{ id: 'p1', userId: 'usr_1', name: 'DINERO', category: 'Efectivo', isCash: true, costPrice: 100, stock: 5 }] as any
     mocks.getStateForRequest.mockResolvedValue(db)
@@ -107,8 +107,8 @@ describe('POST /api/loans — financiamiento de dinero', () => {
 
     expect(res.status).toBe(200)
     expect(body.success).toBe(true)
-    // El inventario de DINERO disminuye en la cantidad asignada.
-    expect(db.products[0].stock).toBe(2)
+    // El inventario de DINERO NO cambia al registrar el financiamiento.
+    expect(db.products[0].stock).toBe(5)
     expect(body.loan.type).toBe('dinero')
     expect(body.loan.productId).toBe('p1')
     expect(body.loan.items).toEqual([{ productId: 'p1', quantity: 3 }])
@@ -116,6 +116,62 @@ describe('POST /api/loans — financiamiento de dinero', () => {
     expect(body.loan.installments.every((i: any) => i.amount === 150)).toBe(true)
     // El estado modificado se persiste para que la tabla se actualice al recargar.
     expect(mocks.saveStateForRequest).toHaveBeenCalledWith(expect.anything(), db)
+  })
+
+  it('descuenta el stock de un producto físico (tipo producto)', async () => {
+    const db = makeDb()
+    // makeDb trae p1 = Laptop con stock 2
+    mocks.getStateForRequest.mockResolvedValue(db)
+    mocks.checkWritePermission.mockReturnValue({ allowed: true, user })
+    mocks.getRequestUser.mockReturnValue(user)
+    mocks.saveStateForRequest.mockResolvedValue(true)
+
+    const res: any = await POST(postRequest({
+      clientId: 'cli_1',
+      type: 'producto',
+      productId: 'p1',
+      items: [{ productId: 'p1', quantity: 1 }],
+      principal: 500,
+      downPayment: 0,
+      interestRate: 10,
+      installmentCount: 4,
+      frequency: 'mensual',
+      startDate: '2026-01-01',
+    }))
+    const body = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(body.success).toBe(true)
+    // El stock del producto físico se descuenta (2 - 1 = 1).
+    expect(db.products[0].stock).toBe(1)
+    expect(mocks.saveStateForRequest).toHaveBeenCalledWith(expect.anything(), db)
+  })
+
+  it('no rechaza el financiamiento de DINERO por stock insuficiente (no se descuenta stock)', async () => {
+    const db = makeDb()
+    db.products = [{ id: 'p1', userId: 'usr_1', name: 'DINERO', category: 'Efectivo', isCash: true, costPrice: 100, stock: 2 }] as any
+    mocks.getStateForRequest.mockResolvedValue(db)
+    mocks.checkWritePermission.mockReturnValue({ allowed: true, user })
+    mocks.getRequestUser.mockReturnValue(user)
+    mocks.saveStateForRequest.mockResolvedValue(true)
+
+    const res: any = await POST(postRequest({
+      clientId: 'cli_1',
+      type: 'dinero',
+      items: [{ productId: 'p1', quantity: 3 }],
+      principal: 800,
+      downPayment: 0,
+      interestRate: 50,
+      installmentCount: 4,
+      frequency: 'mensual',
+      startDate: '2026-01-01',
+    }))
+
+    expect(res.status).toBe(200)
+    expect((await res.json()).success).toBe(true)
+    // El stock de DINERO no se descuenta aunque se pida más que el disponible.
+    expect(db.products[0].stock).toBe(2)
+    expect(mocks.saveStateForRequest).toHaveBeenCalled()
   })
 
   it('vincula el contrato generado con la solicitud pública aprobada', async () => {
@@ -150,12 +206,13 @@ describe('POST /api/loans — financiamiento de dinero', () => {
     })
   })
 
-  it('rechaza el financiamiento de DINERO cuando el stock es insuficiente', async () => {
+  it('no rechaza el financiamiento de DINERO cuando el stock es insuficiente (no se valida stock)', async () => {
     const db = makeDb()
     db.products = [{ id: 'p1', userId: 'usr_1', name: 'DINERO', category: 'Efectivo', isCash: true, costPrice: 100, stock: 2 }] as any
     mocks.getStateForRequest.mockResolvedValue(db)
     mocks.checkWritePermission.mockReturnValue({ allowed: true, user })
     mocks.getRequestUser.mockReturnValue(user)
+    mocks.saveStateForRequest.mockResolvedValue(true)
 
     const res: any = await POST(postRequest({
       clientId: 'cli_1',
@@ -169,10 +226,11 @@ describe('POST /api/loans — financiamiento de dinero', () => {
       startDate: '2026-01-01',
     }))
 
-    expect(res.status).toBe(409)
-    expect((await res.json()).error).toMatch(/Stock insuficiente/i)
+    expect(res.status).toBe(200)
+    expect((await res.json()).success).toBe(true)
+    // El stock de DINERO no se valida ni descuenta en préstamos de dinero.
     expect(db.products[0].stock).toBe(2)
-    expect(mocks.saveStateForRequest).not.toHaveBeenCalled()
+    expect(mocks.saveStateForRequest).toHaveBeenCalled()
   })
 })
 

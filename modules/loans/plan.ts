@@ -126,7 +126,7 @@ function groupItems(items: LoanItemInput[]): LoanItemInput[] {
   return Array.from(byProduct, ([productId, quantity]) => ({ productId, quantity }));
 }
 
-function calculateStockDeltas(oldItems: LoanItemInput[], newItems: LoanItemInput[], products: any[]): StockDelta[] {
+function calculateStockDeltas(oldItems: LoanItemInput[], newItems: LoanItemInput[], products: any[], isCashLoan = false): StockDelta[] {
   const oldQty = new Map(oldItems.map((item) => [item.productId, item.quantity]));
   const newQty = new Map(newItems.map((item) => [item.productId, item.quantity]));
   const ids = new Set([...oldQty.keys(), ...newQty.keys()]);
@@ -136,6 +136,10 @@ function calculateStockDeltas(oldItems: LoanItemInput[], newItems: LoanItemInput
     const delta = (newQty.get(productId) || 0) - (oldQty.get(productId) || 0);
     if (delta === 0) continue;
     const product = products.find((p) => String(p?.id) === productId);
+    // En préstamos de dinero no se valida ni descuenta el stock de productos de dinero.
+    if (isCashLoan && product?.isCash) {
+      continue;
+    }
     const currentStock = Math.floor(finiteNumber(product?.stock, 0));
     if (currentStock - delta < 0) {
       throw new Error(`Stock insuficiente para ${product?.name || 'el producto seleccionado'}`);
@@ -295,13 +299,14 @@ export function computeLoanPlan(input: LoanPlanInput): LoanPlanResult {
     });
   }
 
-  // Regla de inventario: también se descuenta el producto DINERO cuando fue
-  // seleccionado al asignar el financiamiento. `calculateStockDeltas` compara
-  // contra los ítems previos, por lo que una edición no vuelve a descontar.
+  // Regla de inventario: solo se descuentan productos físicos (tipo 'producto').
+  // Los préstamos de dinero no tocan el stock de productos; `calculateStockDeltas`
+  // salta la validación de productos isCash cuando isCashLoan es true.
   const stockDeltas = calculateStockDeltas(
     Array.isArray(input.existingItems) ? groupItems(input.existingItems) : [],
     items,
-    products
+    products,
+    type === 'dinero'
   );
 
   return {

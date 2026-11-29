@@ -27,6 +27,7 @@ import {
   getProductInstallmentPlans,
 } from '@/modules/products/pricing.js';
 import { fmtUsd, fmtBs } from '@/shared/lib/format.js';
+import { resolveApprovedClient } from '@/shared/lib/client-preselection.js';
 import { computeVisualSignature } from '@/shared/lib/visual-signature-client.js';
 import {
   computeAbono,
@@ -535,6 +536,19 @@ export default function CrediFluxApp() {
     viewHistoryClient, manualRecord.open
   ]);
 
+  // Escucha solicitudes creadas desde el formulario público (/solicitar) en
+  // otra pestaña para reflejarlas inmediatamente en el KPI sin recargar.
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.BroadcastChannel === 'undefined') return;
+    const bc = new window.BroadcastChannel('crediflux-leads');
+    bc.onmessage = (event) => {
+      if (event.data?.type === 'lead-created' && event.data?.lead) {
+        setLeads(prev => [...prev, event.data.lead]);
+      }
+    };
+    return () => bc.close();
+  }, []);
+
   // --- Session lifecycle -------------------------------------------------
   const idleTimerRef = useRef(null);
   const absoluteTimerRef = useRef(null);
@@ -901,6 +915,10 @@ export default function CrediFluxApp() {
         setCapitalMovements(resCapital.movements || []);
         setCapitalSummary(resCapital.summary || {aportes: 0, retiros: 0, netCapital: 0, count: 0 });
       }
+
+      // Se devuelve la lista recién cargada para quien necesite resolver un
+      // cliente inmediatamente (el state de React aún no se ha actualizado).
+      return { clients: Array.isArray(resClients?.clients) ? resClients.clients : [] };
     } catch (err) {
       console.error('Error fetching data:', err);
       notify('Error al sincronizar datos', 'error');
@@ -933,22 +951,27 @@ export default function CrediFluxApp() {
         return;
       }
 
-      await fetchAllData();
+      const freshData = await fetchAllData();
 
       if (decision === 'approve') {
         const product = data.product || {};
         const isCash = Boolean(product.isCash)
           || String(product.category || '').toLowerCase() === 'efectivo'
           || /\befectivo\b/i.test(String(product.name || ''));
+        // El cliente devuelto por la aprobación puede tener el id legado
+        // (`cli_*`) aunque en Supabase se persista como UUID. Se resuelve
+        // contra la lista recién cargada para que el <select> coincida.
+        const approvedClient = data.client || null;
+        const preselectedClient = resolveApprovedClient(approvedClient, freshData?.clients, lead.dni);
         setLoanModal({
           open: true,
           data: {
-            clientId: data.client?.id || lead.clientId || '',
-            clientName: data.client?.name || lead.name || '',
+            clientId: preselectedClient?.id || approvedClient?.id || lead.clientId || '',
+            clientName: preselectedClient?.name || approvedClient?.name || lead.name || '',
             type: isCash ? 'dinero' : 'producto',
             productId: lead.productId || '',
             items: lead.productId ? [{ productId: lead.productId, quantity: Number(lead.quantity) || 1 }] : [],
-            principal: Number(lead.principal) || Number(product.costPrice) || 0,
+            principal: Number(lead.principal) > 0 ? Number(lead.principal) : (Number(product.costPrice) || 0),
             downPayment: Number(lead.downPayment) || 0,
             interestMode: 'percent',
             interestRate: Number(lead.interestRate) || Number(data.plan?.rate) || 0,
@@ -3055,7 +3078,7 @@ export default function CrediFluxApp() {
                       Cobros vencidos y solicitudes
                     </h3>
                     <button type="button" onClick={() => setActiveTab('loans')} className="text-xs font-semibold text-emerald-400 hover:text-emerald-400">
-                      Ver financiamientos ({loans.length}) →
+                      Ver financiamientos ({activeLoans.length}) →
                     </button>
                   </div>
 
@@ -3072,14 +3095,23 @@ export default function CrediFluxApp() {
                           </button>
                         </div>
                         {pendingLeads.slice(0, 4).map(lead => (
-                          <div key={lead.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-2xl bg-emerald-500/5 border border-emerald-500/20">
+                          <div key={lead.id} className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-2xl border ${themeDark ? 'bg-emerald-500/5 border-emerald-500/20' : 'bg-emerald-50/70 border-emerald-200'}`}>
                             <div className="min-w-0">
-                              <h5 className="font-semibold text-sm text-slate-200 truncate">
-                                {lead.name} <span className="font-normal text-xs text-slate-400">({lead.dni})</span>
+                              <h5 className={`font-semibold text-sm truncate ${themeDark ? 'text-slate-100' : 'text-slate-900'}`}>
+                                {lead.name} <span className={`font-normal text-xs ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>({lead.dni})</span>
                               </h5>
-                              <p className="text-xs text-slate-400 truncate">
-                                {lead.productName || 'Producto'} • {lead.installmentCount} cuotas • {fmtUsd(lead.totalAmount)}
-                                {Number(lead.downPayment) > 0 ? ` • Abono ${fmtUsd(lead.downPayment)}` : ''}
+                              <p className={`mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs leading-snug ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                                <span className={`font-medium ${themeDark ? 'text-slate-300' : 'text-slate-700'}`}>{lead.productName || 'Producto'}</span>
+                                <span aria-hidden="true">•</span>
+                                <span>Cantidad: {Number(lead.quantity) || 1}</span>
+                                <span aria-hidden="true">•</span>
+                                <span className="tabular-nums">{Number(lead.interestRate) || 0}% interés</span>
+                                <span aria-hidden="true">•</span>
+                                <span className="tabular-nums">{Number(lead.installmentCount) || 0} cuotas</span>
+                                <span aria-hidden="true">•</span>
+                                <span className={`font-bold tabular-nums ${themeDark ? 'text-emerald-300' : 'text-emerald-700'}`}>
+                                  Total esperado: {fmtUsd(lead.totalAmount)}
+                                </span>
                               </p>
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
@@ -7438,7 +7470,11 @@ export default function CrediFluxApp() {
           : 0;
         const remainingAmount = Math.max(0, totalAPagar - paidAmount);
         const remainingInstallments = Math.max(0, installmentCountNum - paidCount);
-        const perInstallment = remainingInstallments > 0 ? remainingAmount / remainingInstallments : 0;
+        // En dinero el "valor estimado por cuota" es solo el interés por período
+        // (capital × tasa), no el total dividido por cuotas.
+        const perInstallment = remainingInstallments > 0
+          ? (isCashDraft ? base * (rate / 100) : remainingAmount / remainingInstallments)
+          : 0;
         const totalBelowPaid = isEdit && totalAPagar + 0.01 < paidAmount;
         const clientName = clients.find(c => String(c.id) === String(draft.clientId))?.name || draft.clientName || '—';
 

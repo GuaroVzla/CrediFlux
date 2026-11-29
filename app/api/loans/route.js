@@ -115,8 +115,8 @@ export async function POST(request) {
     if (!canAccessRecord(user, client)) {
       return NextResponse.json({ success: false, error: 'No autorizado para usar este cliente' }, { status: 403 });
     }
-    // El producto DINERO también se valida: forma parte del inventario y su
-    // stock se descuenta igual que el de cualquier otro ítem asignado.
+    // El producto DINERO se valida para acceso, pero su stock no se descuenta
+    // al registrar el financiamiento (solo productos físicos con inventario).
     if (cfg.items.length > 0) {
       const accessError = productAccessError(db, user, cfg.items);
       if (accessError) return NextResponse.json({ success: false, error: accessError }, { status: 403 });
@@ -129,10 +129,14 @@ export async function POST(request) {
       return planErrorResponse(error);
     }
 
-    // El alta descuenta el inventario reservado por los productos del plan.
-    for (const delta of plan.stockDeltas) {
-      const product = db.products.find(p => String(p?.id) === delta.productId);
-      if (product) product.stock = Math.floor(Number(product.stock) || 0) - delta.delta;
+    // El alta descuenta el inventario reservado solo por productos físicos
+    // (tipo 'producto'). Los financiamientos de dinero (tipo 'dinero') no
+    // tocan el stock de productos; su capital se controla aparte.
+    if (cfg.type !== 'dinero') {
+      for (const delta of plan.stockDeltas) {
+        const product = db.products.find(p => String(p?.id) === delta.productId);
+        if (product) product.stock = Math.floor(Number(product.stock) || 0) - delta.delta;
+      }
     }
 
     const ownerId = client.userId || user?.id || 'usr_admin';
