@@ -29,6 +29,8 @@ export default function PagoPage() {
   const [abono, setAbono] = useState(false);
   const [amount, setAmount] = useState('');
   const [receipt, setReceipt] = useState(null);
+  const [noReceipt, setNoReceipt] = useState(false);
+  const [paidAmountBs, setPaidAmountBs] = useState('');
   const [previewUrl, setPreviewUrl] = useState('');
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -58,6 +60,8 @@ export default function PagoPage() {
     setAbono(false);
     setAmount('');
     setReceipt(null);
+    setNoReceipt(false);
+    setPaidAmountBs('');
     setFormError('');
     if (receiptInputRef.current) receiptInputRef.current.value = '';
   };
@@ -103,6 +107,8 @@ export default function PagoPage() {
     setSelected(loan);
     setFormError('');
     setReceipt(null);
+    setNoReceipt(false);
+    setPaidAmountBs('');
     if (receiptInputRef.current) receiptInputRef.current.value = '';
     if (loan.type === 'dinero') {
       setPaymentType('interest_only');
@@ -156,6 +162,21 @@ export default function PagoPage() {
     setReceipt(file);
   };
 
+  /**
+   * El cliente puede reportar sin comprobante; en ese caso declara el monto
+   * cancelado en bolívares y se descarta cualquier archivo ya seleccionado.
+   */
+  const toggleNoReceipt = (checked) => {
+    setNoReceipt(checked);
+    setFormError('');
+    if (checked) {
+      setReceipt(null);
+      if (receiptInputRef.current) receiptInputRef.current.value = '';
+    } else {
+      setPaidAmountBs('');
+    }
+  };
+
   const submitReport = async (event) => {
     event.preventDefault();
     if (!selected) return;
@@ -172,7 +193,13 @@ export default function PagoPage() {
         return;
       }
     }
-    if (!receipt) {
+    const numericPaidBs = Number(paidAmountBs);
+    if (noReceipt) {
+      if (!Number.isFinite(numericPaidBs) || numericPaidBs <= 0) {
+        setFormError('Ingresa el monto cancelado en bolívares.');
+        return;
+      }
+    } else if (!receipt) {
       setFormError('Adjunta el comprobante de pago antes de enviar el reporte.');
       return;
     }
@@ -186,7 +213,12 @@ export default function PagoPage() {
       formData.append('paymentType', paymentType);
       formData.append('amount', numericAmount.toFixed(2));
       formData.append('reportedDate', today);
-      formData.append('receiptFile', receipt);
+      if (noReceipt) {
+        formData.append('withoutReceipt', 'true');
+        formData.append('paidAmountBs', numericPaidBs.toFixed(2));
+      } else {
+        formData.append('receiptFile', receipt);
+      }
 
       const res = await fetch('/api/payment-link', { method: 'POST', body: formData });
       const data = await res.json().catch(() => ({}));
@@ -214,7 +246,9 @@ export default function PagoPage() {
             <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/15 text-2xl text-emerald-400">✓</div>
             <h1 className="text-lg font-bold text-slate-100">Reporte enviado</h1>
             <p className="mt-2 text-sm leading-relaxed text-slate-400">
-              Recibimos tu comprobante. Un administrador lo verificará y registrará el pago en tu financiamiento.
+              {noReceipt
+                ? 'Recibimos tu reporte sin comprobante. Un administrador lo verificará y registrará el pago en tu financiamiento.'
+                : 'Recibimos tu comprobante. Un administrador lo verificará y registrará el pago en tu financiamiento.'}
             </p>
             <button
               type="button"
@@ -242,7 +276,7 @@ export default function PagoPage() {
           <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-emerald-400">CrediFlux</p>
           <h1 className="mt-1 text-2xl font-black tracking-tight text-slate-100 sm:text-3xl">Reportar pago</h1>
           <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-slate-400 sm:text-sm">
-            Busca tu cédula, elige el financiamiento y envía el comprobante del pago.
+            Busca tu cédula, elige el financiamiento y reporta el pago con comprobante o sin él.
           </p>
         </header>
 
@@ -452,16 +486,47 @@ export default function PagoPage() {
                   className="sr-only"
                   id="receipt-file"
                 />
-                <div className="mt-1 flex items-center gap-2">
-                  <label
-                    htmlFor="receipt-file"
-                    className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-700 bg-slate-950/40 px-3 py-2 text-xs font-semibold text-slate-200 hover:border-emerald-500/60 hover:text-emerald-200"
-                  >
-                    📎 {receipt ? 'Cambiar comprobante' : 'Adjuntar comprobante'}
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  {!noReceipt && (
+                    <>
+                      <label
+                        htmlFor="receipt-file"
+                        className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-700 bg-slate-950/40 px-3 py-2 text-xs font-semibold text-slate-200 hover:border-emerald-500/60 hover:text-emerald-200"
+                      >
+                        📎 {receipt ? 'Cambiar comprobante' : 'Adjuntar comprobante'}
+                      </label>
+                      {receipt && <span className="truncate text-[11px] text-slate-400">{receipt.name}</span>}
+                    </>
+                  )}
+                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-700 bg-slate-950/40 px-3 py-2 text-xs font-semibold text-slate-200 hover:border-emerald-500/60 hover:text-emerald-200">
+                    <input
+                      type="checkbox"
+                      checked={noReceipt}
+                      onChange={(event) => toggleNoReceipt(event.target.checked)}
+                      className="h-4 w-4 accent-emerald-500"
+                    />
+                    No cuento con comprobante de pago
                   </label>
-                  {receipt && <span className="truncate text-[11px] text-slate-400">{receipt.name}</span>}
                 </div>
-                {previewUrl && (
+                {noReceipt && (
+                  <label className={`${label} mt-3 block`}>
+                    Monto cancelado en bolívares (Bs)
+                    <input
+                      type="number"
+                      min="0.01"
+                      step="0.01"
+                      inputMode="decimal"
+                      value={paidAmountBs}
+                      onChange={(event) => {
+                        setPaidAmountBs(event.target.value);
+                        setFormError('');
+                      }}
+                      placeholder="0,00"
+                      className={`${field} mt-1`}
+                    />
+                  </label>
+                )}
+                {!noReceipt && previewUrl && (
                   <img
                     src={previewUrl}
                     alt="Vista previa del comprobante"
@@ -521,7 +586,7 @@ export default function PagoPage() {
         )}
 
         <footer className="text-center text-[11px] leading-relaxed text-slate-500">
-          El pago se registra cuando un administrador verifica el comprobante.
+          El pago se registra cuando un administrador verifica tu reporte.
         </footer>
       </div>
     </main>

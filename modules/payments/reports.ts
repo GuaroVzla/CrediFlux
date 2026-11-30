@@ -112,6 +112,8 @@ export function buildPaymentFromReport(params: {
       source: 'payment_report',
       paymentReportId: report.id,
       reportedReceiptUrl: report.receiptUrl || null,
+      reportedWithoutReceipt: !report.receiptUrl,
+      reportedAmountBs: report.paidAmountBs == null ? null : Number(report.paidAmountBs),
       balanceBefore: calculation.currentBalance,
       balanceAfter: calculation.newBalance,
       appliedAmount: calculation.appliedAmount,

@@ -216,8 +216,11 @@ export type PaymentReportInput = {
   paymentType: 'cuota' | 'abono' | 'interest_only' | 'capital';
   amount: number;
   reportedDate: string;
-  receiptUrl: string;
+  /** Referencia del comprobante; `null` cuando el cliente reporta sin uno. */
+  receiptUrl?: string | null;
   receiptMime?: string | null;
+  /** Monto cancelado en bolívares declarado por el cliente (solo referencia). */
+  paidAmountBs?: number | null;
   notes?: string | null;
   metadata?: AnyRecord;
 };
@@ -235,8 +238,9 @@ export function paymentReportRow(input: PaymentReportInput): AnyRecord {
     payment_type: input.paymentType,
     amount: round(input.amount),
     reported_date: input.reportedDate,
-    receipt_url: input.receiptUrl,
+    receipt_url: input.receiptUrl || null,
     receipt_mime: input.receiptMime || null,
+    paid_amount_bs: input.paidAmountBs == null ? null : round(input.paidAmountBs),
     status: 'pendiente',
     notes: text(input.notes),
     metadata: input.metadata && typeof input.metadata === 'object' ? input.metadata : {},

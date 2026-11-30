@@ -133,6 +133,48 @@ describe('/api/payment-link', () => {
     expect(body.error).toMatch(/cuota pendiente/i)
   })
 
+  it('rechaza un reporte sin comprobante si no declara monto en Bs', async () => {
+    mocks.lookupClientForPayment.mockResolvedValue(lookupFound())
+    const form = new FormData()
+    form.set('dni', 'V-12345678')
+    form.set('loanId', 'loan_1')
+    form.set('paymentType', 'cuota')
+    form.set('amount', '100')
+    form.set('withoutReceipt', 'true')
+
+    const res: any = await POST(new Request('http://localhost/api/payment-link?ref=cf1.x.y', { method: 'POST', body: form }))
+    const body = await res.json()
+    expect(res.status).toBe(400)
+    expect(body.error).toMatch(/bolívares/i)
+    expect(mocks.insertPaymentReport).not.toHaveBeenCalled()
+  })
+
+  it('registra un reporte sin comprobante con el monto en Bs declarado', async () => {
+    mocks.lookupClientForPayment.mockResolvedValue(lookupFound())
+    const form = new FormData()
+    form.set('dni', 'V-12345678')
+    form.set('loanId', 'loan_1')
+    form.set('paymentType', 'cuota')
+    form.set('amount', '100')
+    form.set('reportedDate', '2026-11-30')
+    form.set('withoutReceipt', 'true')
+    form.set('paidAmountBs', '7500.50')
+
+    const res: any = await POST(new Request('http://localhost/api/payment-link?ref=cf1.x.y', { method: 'POST', body: form }))
+    const body = await res.json()
+    expect(res.status).toBe(201)
+    expect(body.success).toBe(true)
+    expect(mocks.saveUpload).not.toHaveBeenCalled()
+    expect(mocks.insertPaymentReport).toHaveBeenCalledWith(expect.objectContaining({
+      ownerId: 'usr_1',
+      amount: 100,
+      receiptUrl: null,
+      receiptMime: null,
+      paidAmountBs: 7500.5,
+      metadata: expect.objectContaining({ withoutReceipt: true, paidAmountBs: 7500.5 }),
+    }))
+  })
+
   it('guarda el comprobante y registra el reporte válido', async () => {
     mocks.lookupClientForPayment.mockResolvedValue(lookupFound())
     const form = new FormData()

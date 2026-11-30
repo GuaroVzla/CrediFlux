@@ -3226,7 +3226,7 @@ export default function CrediFluxApp() {
                             Reportes de pago ({pendingPaymentReportCount})
                           </p>
                           <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300' : 'border-cyan-300 bg-cyan-50 text-cyan-800'}`}>
-                            Requieren comprobante
+                            Por revisar
                           </span>
                         </div>
                         {pendingPaymentReports.slice(0, 4).map(report => (
@@ -3236,6 +3236,11 @@ export default function CrediFluxApp() {
                                 <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200' : 'border-cyan-300 bg-cyan-100 text-cyan-900'}`}>
                                   Reporte de pago
                                 </span>
+                                {!report.receiptUrl && (
+                                  <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'border-amber-500/40 bg-amber-500/15 text-amber-200' : 'border-amber-300 bg-amber-100 text-amber-800'}`}>
+                                    Sin comprobante
+                                  </span>
+                                )}
                                 <h5 className={`truncate text-sm font-semibold ${themeDark ? 'text-slate-100' : 'text-slate-900'}`}>
                                   {report.clientName} <span className={`text-xs font-normal ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>({report.dni})</span>
                                 </h5>
@@ -3246,6 +3251,14 @@ export default function CrediFluxApp() {
                                 <span>{PAYMENT_REPORT_TYPE_LABELS[report.paymentType] || 'Pago'}</span>
                                 <span aria-hidden="true">•</span>
                                 <span className="font-bold tabular-nums text-cyan-300">{fmtUsd(report.amount)}</span>
+                                {report.paidAmountBs != null && (
+                                  <>
+                                    <span aria-hidden="true">•</span>
+                                    <span className={`font-bold tabular-nums ${themeDark ? 'text-amber-300' : 'text-amber-700'}`}>
+                                      Bs {Number(report.paidAmountBs).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </span>
+                                  </>
+                                )}
                                 {report.reportedDate && (
                                   <>
                                     <span aria-hidden="true">•</span>
@@ -3257,7 +3270,7 @@ export default function CrediFluxApp() {
                             <div className="flex items-center gap-2 shrink-0">
                               <button type="button"
                                 aria-label={`Ver comprobante de ${report.clientName}`}
-                                title="Ver comprobante"
+                                title={report.receiptUrl ? 'Ver comprobante' : 'Reporte sin comprobante'}
                                 disabled={!report.receiptUrl}
                                 onClick={() => setReceiptPreview({
                                   open: true,
@@ -7898,7 +7911,7 @@ export default function CrediFluxApp() {
                       </span>
                     </div>
                     <label className={`block text-[11px] font-semibold uppercase tracking-wide ${themeDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                      Para que tus clientes reporten sus pagos con comprobante
+                      Para que tus clientes reporten sus pagos con o sin comprobante
                       <input
                         readOnly
                         aria-label="URL pública de pagos"

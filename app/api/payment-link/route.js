@@ -83,8 +83,9 @@ export async function GET(request) {
 }
 
 /**
- * Envío anónimo del reporte de pago. El comprobante es obligatorio y se guarda
- * en el bucket privado del dueño del enlace; el administrador lo visualiza con
+ * Envío anónimo del reporte de pago. El comprobante es opcional: si el cliente
+ * no lo tiene, declara el monto cancelado en bolívares. Con comprobante se
+ * guarda en el bucket privado del dueño del enlace y el administrador lo ve con
  * una URL firmada.
  */
 export async function POST(request) {
@@ -103,6 +104,8 @@ export async function POST(request) {
     const reportedDate = new Date().toISOString().slice(0, 10);
     const notes = String(formData.get('notes') || '').trim().slice(0, 500);
     const file = formData.get('receiptFile');
+    const withoutReceipt = String(formData.get('withoutReceipt') || '').toLowerCase() === 'true';
+    const paidAmountBs = Number(formData.get('paidAmountBs'));
 
     if (!dni) {
       return NextResponse.json({ success: false, error: 'Ingresa tu número de cédula' }, { status: 400 });
@@ -116,22 +119,31 @@ export async function POST(request) {
     if (!Number.isFinite(amount) || amount <= 0) {
       return NextResponse.json({ success: false, error: 'Ingresa un monto mayor que cero' }, { status: 400 });
     }
-    if (!file || typeof file !== 'object' || !(file.size > 0)) {
-      return NextResponse.json({ success: false, error: 'Adjunta el comprobante de pago' }, { status: 400 });
-    }
-    if (file.size > MAX_RECEIPT_BYTES) {
-      return NextResponse.json({
-        success: false,
-        error: `El comprobante pesa ${(file.size / (1024 * 1024)).toFixed(1)} MB y supera el máximo de 4 MB.`,
-        code: 'PAYLOAD_TOO_LARGE',
-      }, { status: 413 });
-    }
-    if (file.type && !String(file.type).startsWith('image/')) {
-      return NextResponse.json({
-        success: false,
-        error: 'El comprobante debe ser una imagen (PNG, JPG o JPEG).',
-        code: 'INVALID_FILE_TYPE',
-      }, { status: 415 });
+    if (withoutReceipt) {
+      if (!Number.isFinite(paidAmountBs) || paidAmountBs <= 0) {
+        return NextResponse.json({
+          success: false,
+          error: 'Ingresa el monto cancelado en bolívares.',
+        }, { status: 400 });
+      }
+    } else {
+      if (!file || typeof file !== 'object' || !(file.size > 0)) {
+        return NextResponse.json({ success: false, error: 'Adjunta el comprobante de pago' }, { status: 400 });
+      }
+      if (file.size > MAX_RECEIPT_BYTES) {
+        return NextResponse.json({
+          success: false,
+          error: `El comprobante pesa ${(file.size / (1024 * 1024)).toFixed(1)} MB y supera el máximo de 4 MB.`,
+          code: 'PAYLOAD_TOO_LARGE',
+        }, { status: 413 });
+      }
+      if (file.type && !String(file.type).startsWith('image/')) {
+        return NextResponse.json({
+          success: false,
+          error: 'El comprobante debe ser una imagen (PNG, JPG o JPEG).',
+          code: 'INVALID_FILE_TYPE',
+        }, { status: 415 });
+      }
     }
 
     const context = await lookupClientForPayment(ownerId, dni);
@@ -193,15 +205,18 @@ export async function POST(request) {
       }
     }
 
-    const buffer = Buffer.from(await file.arrayBuffer());
-    const extension = path.extname(file.name || '') || '.png';
-    const filename = `report_${Date.now()}_${Math.random().toString(36).slice(2, 8)}${extension}`;
-    const uploaded = await saveUpload(buffer, {
-      filename,
-      folder: 'payment-reports',
-      contentType: file.type || undefined,
-      userId: ownerId,
-    });
+    let uploaded = null;
+    if (!withoutReceipt) {
+      const buffer = Buffer.from(await file.arrayBuffer());
+      const extension = path.extname(file.name || '') || '.png';
+      const filename = `report_${Date.now()}_${Math.random().toString(36).slice(2, 8)}${extension}`;
+      uploaded = await saveUpload(buffer, {
+        filename,
+        folder: 'payment-reports',
+        contentType: file.type || undefined,
+        userId: ownerId,
+      });
+    }
 
     const report = await insertPaymentReport({
       ownerId,
@@ -211,11 +226,14 @@ export async function POST(request) {
       paymentType,
       amount,
       reportedDate,
-      receiptUrl: uploaded.url,
-      receiptMime: file.type || null,
+      receiptUrl: uploaded?.url || null,
+      receiptMime: withoutReceipt ? null : (file.type || null),
+      paidAmountBs: withoutReceipt ? paidAmountBs : null,
       notes: notes || null,
       metadata: {
         source: 'public_payment_link',
+        withoutReceipt,
+        paidAmountBs: withoutReceipt ? paidAmountBs : null,
         nextInstallment: loan.nextInstallment,
         pendingBalanceAtReport: loan.pendingBalance,
         remainingPrincipalAtReport: loan.remainingPrincipal,
@@ -224,7 +242,9 @@ export async function POST(request) {
 
     return NextResponse.json({
       success: true,
-      message: 'Reporte de pago enviado. Un administrador verificará el comprobante y lo registrará.',
+      message: withoutReceipt
+        ? 'Reporte enviado. Un administrador verificará el pago y lo registrará.'
+        : 'Reporte de pago enviado. Un administrador verificará el comprobante y lo registrará.',
       reportId: String(report.id),
     }, { status: 201 });
   } catch (error) {
