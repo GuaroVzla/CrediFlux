@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { DNI_ERROR, formatDni, isValidDni } from '@/shared/lib/contact-masks.js';
 
 const MAX_RECEIPT_BYTES = 4 * 1024 * 1024;
 
@@ -18,7 +19,7 @@ const longDate = (value = new Date()) =>
  */
 export default function PagoPage() {
   const [refToken, setRefToken] = useState('');
-  const [dni, setDni] = useState('');
+  const [dni, setDni] = useState(() => formatDni(''));
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [client, setClient] = useState(null);
@@ -64,8 +65,12 @@ export default function PagoPage() {
   const searchClient = async (event) => {
     event?.preventDefault?.();
     const cleanDni = dni.trim();
-    if (!cleanDni) {
+    if (!cleanDni.replace(/\D/g, '')) {
       setSearchError('Ingresa tu número de cédula.');
+      return;
+    }
+    if (!isValidDni(cleanDni)) {
+      setSearchError(DNI_ERROR);
       return;
     }
     setSearching(true);
@@ -260,13 +265,14 @@ export default function PagoPage() {
                 type="text"
                 inputMode="numeric"
                 autoComplete="off"
+                maxLength={12}
                 suppressHydrationWarning
                 value={dni}
                 onChange={(event) => {
-                  setDni(event.target.value);
+                  setDni(formatDni(event.target.value));
                   setSearchError('');
                 }}
-                placeholder="V-12345678"
+                placeholder="V-19.123.456"
                 className={`${field} mt-1`}
               />
             </label>

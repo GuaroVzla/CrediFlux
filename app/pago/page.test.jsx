@@ -1,0 +1,55 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import PagoPage from './page';
+import { DNI_ERROR } from '@/shared/lib/contact-masks.js';
+
+const getDniInput = () => screen.getByLabelText(/Número de cédula/i);
+
+describe('PagoPage · cédula', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('muestra el prefijo V- desde el inicio', () => {
+    render(<PagoPage />);
+    expect(getDniInput()).toHaveValue('V-');
+  });
+
+  it('coloca los puntos de miles automáticamente', () => {
+    render(<PagoPage />);
+    const input = getDniInput();
+    fireEvent.change(input, { target: { value: '19123456' } });
+    expect(input).toHaveValue('V-19.123.456');
+    fireEvent.change(input, { target: { value: 'V-5586513' } });
+    expect(input).toHaveValue('V-5.586.513');
+  });
+
+  it('valida la cantidad de dígitos antes de buscar', () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    render(<PagoPage />);
+    const input = getDniInput();
+    fireEvent.change(input, { target: { value: 'V-123' } });
+    fireEvent.click(screen.getByRole('button', { name: /Buscar/i }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent(DNI_ERROR);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('busca usando el valor formateado', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ success: true, found: false, error: 'Sin coincidencias' }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<PagoPage />);
+    fireEvent.change(getDniInput(), { target: { value: '19123456' } });
+    fireEvent.click(screen.getByRole('button', { name: /Buscar/i }));
+
+    await screen.findByText('Sin coincidencias');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toContain('dni=V-19.123.456');
+  });
+});
