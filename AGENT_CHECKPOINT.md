@@ -3,26 +3,25 @@
 > Reglas completas: `AGENTS.md` → "Checkpoint de ejecución". Archivo conciso; sin logs.
 
 ## Estado actual
-- **ID / tarea:** `CREDIFLUX-PAGO-DNI-MASK` (máscara y validación de cédula en el formulario público de reporte de pago)
-- **Actualizado:** 2026-11-30T12:50:00-04:00 · **Modelo/agente:** Big Pickle (opencode/big-pickle)
-- **Estado general:** `completado`
+- **ID / tarea:** `CREDIFLUX-PAGO-LOOKUP-DNI-PREFIX` (la búsqueda en reporte de pago no encontraba clientes con cédula guardada sin `V-`)
+- **Actualizado:** 2026-11-30T13:05:00-04:00 · **Modelo/agente:** Big Pickle (opencode/big-pickle)
+- **Estado general:** `en_progreso`
 
 ## Plan (pasos atómicos)
 | # | Paso | Estado | Artefacto / resultado |
 |---|------|--------|-----------------------|
-| 1 | Reutilizar la máscara existente de clientes | completado | `shared/lib/contact-masks.js` → `formatDni`, `isValidDni`, `DNI_ERROR` |
-| 2 | Aplicar prefijo `V-`, puntos automáticos y validación en `/pago` | completado | `app/pago/page.jsx`: import de `formatDni`/`isValidDni`/`DNI_ERROR`, estado inicial `V-`, `maxLength={12}` |
-| 3 | Agregar prueba de regresión del input de cédula | completado | `app/pago/page.test.jsx` (4 pruebas) |
-| 4 | Ejecutar tests y build | completado | 43 archivos / 307 pruebas OK; build Next.js 16.4.6 OK |
-| 5 | Commit, push, deploy y verificación en producción | completado | commit `4857f`; deploy `crediflux-lm7cfecsf-oswaldo-serrano.vercel.app` → alias `crediflux-app.vercel.app` |
+| 1 | Reproducir y diagnosticar con datos reales de Supabase | completado | Cliente `maria perozo` tiene `dni = "25635569"` (sin prefijo) y préstamo activo con 2 cuotas; `normalizeDni` conservaba la `v` y no coincidía con `V-25.635.569` |
+| 2 | Agregar prueba de regresión | completado | `server/payments/reports.test.ts` (falla sin el fix, pasa con él) |
+| 3 | Comparar cédulas solo por dígitos en `lookupClientForPayment` | completado | `server/payments/reports.ts` usa `digitsOnly` de `shared/lib/contact-masks.js` |
+| 4 | Validar con la API local y datos reales | completado | `/api/payment-link` ahora devuelve `found: true` y el préstamo con sus cuotas |
+| 5 | Ejecutar tests y build | completado | 44 archivos / 310 pruebas OK; build Next.js 16.4.6 OK |
+| 6 | Commit, push y verificación en producción | en_progreso | — |
 
 ## Decisiones clave y contexto
-- La fuente de verdad es la misma que usa el alta de clientes (`formatDni`), para no duplicar reglas.
-- `formatDni('')` devuelve `V-`, así el campo siempre muestra el prefijo; `maxLength={12}` limita a 9 dígitos con puntos.
-- La validación previa a buscar usa `isValidDni` y muestra `DNI_ERROR` (7–9 dígitos); la API normaliza con `normalizeDni`.
-- Verificado en producción con Playwright: inicial `V-`, entrada `19123456` → `V-19.123.456`, `123` → error de longitud, sin errores de consola.
-- El proyecto tiene integración Git en Vercel: cada push a `main` genera deploy. Evitar `vercel --prod` manual salvo que se requiera.
-- Task previa `CREDIFLUX-PAGO-HYDRATION-FIX` completada (commit `27491`).
+- La causa no era RLS ni el tenant: el cliente y el préstamo pertenecen al admin `47c75765-…` dueño del token.
+- Datos legados/migrados guardan la cédula sin `V-`; los nuevos usan `formatDni`. Comparar por dígitos unifica ambos formatos.
+- El POST de reportes usa la misma función, así que también queda corregido.
+- Task previa `CREDIFLUX-PAGO-DNI-MASK` completada (commit `4857f`, deploy `crediflux-lm7cfecsf…`).
 
 ## Próximo paso inmediato (Next Action)
-- Ninguno.
+- Confirmar `npm test -- --run` y `npm run build`, luego commit/push (Vercel despliega desde `main`).

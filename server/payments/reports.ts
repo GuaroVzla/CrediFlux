@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import { isSupabaseConfigured } from '@/server/supabase/env';
 import { getSupabaseAdminClientOrNull } from '@/server/supabase/admin';
 import { getAppState, saveAppStateWithResult } from '@/server/persistence/persistence.js';
-import { normalizeDni } from '@/shared/lib/db.js';
+import { digitsOnly } from '@/shared/lib/contact-masks.js';
 
 type AnyRecord = Record<string, any>;
 
@@ -182,7 +182,9 @@ export type PublicPaymentLookup =
  * únicamente sus financiamientos activos con el resumen para reportar el pago.
  */
 export async function lookupClientForPayment(ownerId: string, dni: string): Promise<PublicPaymentLookup> {
-  const target = normalizeDni(dni);
+  // Compara solo dígitos: hay clientes antiguos guardados como `25635569` y
+  // otros como `V-25.635.569`; ambos deben resolver a la misma cédula.
+  const target = digitsOnly(dni);
   if (!target) return { found: false };
 
   const context = isSupabaseConfigured()
@@ -190,7 +192,7 @@ export async function lookupClientForPayment(ownerId: string, dni: string): Prom
     : await loadLegacyContext(ownerId);
 
   const client = (context.clients || []).find(
-    (c: AnyRecord) => c.isActive !== false && normalizeDni(c.dni) === target,
+    (c: AnyRecord) => c.isActive !== false && digitsOnly(c.dni) === target,
   );
   if (!client) return { found: false };
 
