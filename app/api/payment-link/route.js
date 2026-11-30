@@ -3,6 +3,8 @@ import path from 'path';
 import { LeadLinkError, requireLeadLinkOwner } from '@/server/leads/link-token';
 import { insertPaymentReport, lookupClientForPayment } from '@/server/payments/reports';
 import { saveUpload } from '@/server/services/uploads.js';
+import { getSupabaseAdminClientOrNull } from '@/server/supabase/admin';
+import { isSupabaseConfigured } from '@/server/supabase/env';
 
 // El enlace público consulta el estado actual del cliente: nunca prerenderizar.
 export const dynamic = 'force-dynamic';
@@ -45,6 +47,30 @@ function requirePaymentOwner(token) {
   }
 }
 
+async function getLatestOwnerRate(ownerId) {
+  if (!isSupabaseConfigured()) return null;
+  const admin = getSupabaseAdminClientOrNull();
+  if (!admin) return null;
+  try {
+    const { data } = await admin
+      .from('exchange_rates')
+      .select('rate, source, fetched_at, buy_rate, sell_rate')
+      .eq('user_id', ownerId)
+      .order('fetched_at', { ascending: false })
+      .limit(10);
+    const rows = Array.isArray(data) ? data : [];
+    // Preferir BCV; si no hay, usar la tasa más reciente disponible.
+    const bcv = rows.find((r) => String(r?.source || '').toLowerCase() === 'bcv');
+    const picked = bcv || rows[0];
+    const value = Number(picked?.rate);
+    return Number.isFinite(value) && value > 0
+      ? { rate: value, source: String(picked?.source || ''), fetchedAt: picked?.fetched_at || null }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Búsqueda pública por cédula dentro del tenant dueño del enlace.
  * Sólo devuelve financiamientos activos y un resumen sin datos internos.
@@ -61,11 +87,15 @@ export async function GET(request) {
       return NextResponse.json({ success: false, error: 'Ingresa tu número de cédula' }, { status: 400 });
     }
 
-    const result = await lookupClientForPayment(ownerId, dni);
+    const [result, exchangeRate] = await Promise.all([
+      lookupClientForPayment(ownerId, dni),
+      getLatestOwnerRate(ownerId),
+    ]);
     if (!result.found) {
       return NextResponse.json({
         success: true,
         found: false,
+        exchangeRate,
         error: 'No encontramos un cliente con esa cédula en este enlace.',
       });
     }
@@ -75,6 +105,7 @@ export async function GET(request) {
       found: true,
       client: result.client,
       loans: result.loans,
+      exchangeRate,
     });
   } catch (error) {
     console.error('Payment link GET error:', error);

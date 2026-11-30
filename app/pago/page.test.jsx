@@ -87,7 +87,7 @@ describe('PagoPage · cédula', () => {
     await screen.findByText('Teléfono');
     fireEvent.click(screen.getByRole('button', { name: /Seleccionar/i }));
     fireEvent.click(screen.getByLabelText(/No cuento con comprobante de pago/i));
-    fireEvent.change(screen.getByLabelText(/Monto cancelado en bolívares/i), {
+    fireEvent.change(screen.getByLabelText(/Monto pagado en Bs/i), {
       target: { value: '7500.50' },
     });
     fireEvent.click(screen.getByRole('button', { name: /Enviar reporte de pago/i }));

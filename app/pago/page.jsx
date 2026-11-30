@@ -31,6 +31,7 @@ export default function PagoPage() {
   const [receipt, setReceipt] = useState(null);
   const [noReceipt, setNoReceipt] = useState(false);
   const [paidAmountBs, setPaidAmountBs] = useState('');
+  const [exchangeRate, setExchangeRate] = useState(null);
   const [previewUrl, setPreviewUrl] = useState('');
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -53,6 +54,15 @@ export default function PagoPage() {
 
   const isCash = selected?.type === 'dinero';
   const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const rateValue = Number(exchangeRate?.rate) || 0;
+  const bsNum = Number(paidAmountBs);
+  const usdFromBs = noReceipt && rateValue > 0 && Number.isFinite(bsNum) && bsNum > 0
+    ? Number((bsNum / rateValue).toFixed(2))
+    : null;
+  const montoAPagar = Number(amount) || 0;
+  const deficitUsd = usdFromBs != null && montoAPagar > 0 && usdFromBs < montoAPagar - 0.009
+    ? Number((montoAPagar - usdFromBs).toFixed(2))
+    : 0;
 
   const resetForm = () => {
     setSelected(null);
@@ -96,6 +106,7 @@ export default function PagoPage() {
       }
       setClient(data.client);
       setLoans(Array.isArray(data.loans) ? data.loans : []);
+      setExchangeRate(data.exchangeRate && Number(data.exchangeRate.rate) > 0 ? data.exchangeRate : null);
     } catch {
       setSearchError('No se pudo conectar con el servidor. Revisa tu conexión.');
     } finally {
@@ -509,22 +520,50 @@ export default function PagoPage() {
                   </label>
                 </div>
                 {noReceipt && (
-                  <label className={`${label} mt-3 block`}>
-                    Monto cancelado en bolívares (Bs)
-                    <input
-                      type="number"
-                      min="0.01"
-                      step="0.01"
-                      inputMode="decimal"
-                      value={paidAmountBs}
-                      onChange={(event) => {
-                        setPaidAmountBs(event.target.value);
-                        setFormError('');
-                      }}
-                      placeholder="0,00"
-                      className={`${field} mt-1`}
-                    />
-                  </label>
+                  <div className="mt-3 space-y-2">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                      <label className={`${label} flex-1 min-w-0`}>
+                        Monto pagado en Bs
+                        <input
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          inputMode="decimal"
+                          value={paidAmountBs}
+                          onChange={(event) => {
+                            setPaidAmountBs(event.target.value);
+                            setFormError('');
+                          }}
+                          placeholder="0,00"
+                          className={`${field} mt-1`}
+                        />
+                      </label>
+
+                      <div className="flex items-end gap-2 sm:pb-0">
+                        <div
+                          className="inline-flex h-[42px] items-center rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-3 text-[11px] font-bold text-cyan-200 whitespace-nowrap"
+                          title={exchangeRate?.fetchedAt ? `Actualizada: ${exchangeRate.fetchedAt}` : 'Tasa del día'}
+                        >
+                          Tasa del día: {rateValue > 0 ? rateValue.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—'} Bs/$
+                        </div>
+
+                        <div className="inline-flex h-[42px] min-w-[132px] items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 text-sm font-bold text-emerald-300 whitespace-nowrap">
+                          {usdFromBs != null ? `$${usdFromBs.toFixed(2)}` : '$0.00'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <p className="text-[11px] text-slate-400">
+                      Equivalente calculado: <span className="font-semibold text-emerald-300">{usdFromBs != null ? `$${usdFromBs.toFixed(2)}` : '$0.00'}</span>
+                      {rateValue <= 0 && <span className="text-amber-300"> · Tasa no disponible; no se puede calcular el equivalente.</span>}
+                    </p>
+
+                    {deficitUsd > 0 && (
+                      <p role="status" className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                        Para el próximo pago de intereses se le sumará el restante de ${deficitUsd.toFixed(2)}
+                      </p>
+                    )}
+                  </div>
                 )}
                 {!noReceipt && previewUrl && (
                   <img
