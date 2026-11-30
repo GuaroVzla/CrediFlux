@@ -3,24 +3,25 @@
 > Reglas completas: `AGENTS.md` → "Checkpoint de ejecución". Archivo conciso; sin logs.
 
 ## Estado actual
-- **ID / tarea:** `CREDIFLUX-PUBLIC-PAYMENT-LINKS-DEPLOY` (commit, push y deploy de los enlaces públicos de solicitud/pago)
-- **Actualizado:** 2026-11-30T10:39:33-04:00 · **Modelo/agente:** Big Pickle (opencode/big-pickle)
-- **Estado general:** `completado`
+- **ID / tarea:** `CREDIFLUX-PAGO-HYDRATION-FIX` (corregir warning de hidratación en `/pago`)
+- **Actualizado:** 2026-11-30T12:00:00-04:00 · **Modelo/agente:** Big Pickle (opencode/big-pickle)
+- **Estado general:** `en_progreso`
 
 ## Plan (pasos atómicos)
 | # | Paso | Estado | Artefacto / resultado |
 |---|------|--------|-----------------------|
-| 1 | Revisar `git status`, diff, rama/remoto y configuración de deploy | completado | `main`, `origin/GuaroVzla/CrediFlux.git`, Vercel `crediflux-app`, CLI autenticada como `oswaldoserrano18-5236` |
-| 2 | Crear commit con los cambios del flujo de pago | completado | `f8e9e` `feat(payments): enlaces cortos de solicitud y pago con reporte de comprobante` (20 archivos) |
-| 3 | Push a la rama remota correspondiente | completado | `113c9..f8e9e main -> main` |
-| 4 | Deploy a producción y verificar | completado | `dpl_DpQDpvCZjoSGe1Ph52M5SfTbfMz9`; alias `https://crediflux-app.vercel.app` |
+| 1 | Diagnosticar el warning con el log de dev | completado | `.next/dev/logs/next-development.log`: extensión inyecta `autofill-information`, `autofill-prediction` y `title` en el input de cédula |
+| 2 | Reproducir con Playwright simulando la extensión | completado | MutationObserver en `addInitScript` inyecta atributos antes de hidratar; reproduce el warning sin el fix |
+| 3 | Aplicar `suppressHydrationWarning` al input de cédula | completado | `app/pago/page.jsx`; con el fix la simulación no emite warning |
+| 4 | Ejecutar `npm test -- --run` y `npm run build` | completado | 42 archivos / 303 pruebas OK; build Next.js 16.4.6 OK |
+| 5 | Commit, push y deploy del fix | en_progreso | — |
+| 6 | Verificar `/pago` en producción | pendiente | — |
 
 ## Decisiones clave y contexto
-- Tarea previa `CREDIFLUX-PUBLIC-PAYMENT-LINKS-4` completada: 303 pruebas OK, build OK, migración `20261130000100` aplicada en Supabase (`vcsfrmmntmljeikidbkh`).
-- Deploy ejecutado con `npx vercel --prod --yes` desde `main` ya pusheada.
-- Verificación en producción (acceso público real, sin bypass de protección): `/pago` 200, `/solicitud?ref=abc` 307 → `/solicitar?ref=abc`, `/api/payment-link?ref=...` 400 con mensaje de pago, `/api/payment-reports` 401, `/api/health` 200.
-- La tabla `public.payment_reports` ya existe en Supabase; el código desplegado la utiliza.
-- No quedan cambios de código sin commitear.
+- El warning no proviene de fechas ni datos dinámicos: React lo reporta en el `<input>` de cédula por atributos extra de autofill del navegador.
+- `suppressHydrationWarning` en ese input es la solución mínima; no afecta el resto del árbol.
+- Scripts temporales de Playwright (`tmp-hydration-*.mjs`) ya eliminados.
+- Deploy previo vigente: `dpl_DpQDpvCZjoSGe1Ph52M5SfTbfMz9`; commit `f8e9e` + `d5c3c` en `origin/main`.
 
 ## Próximo paso inmediato (Next Action)
-- Ninguno. Si se solicita, probar el flujo end-to-end en producción con un enlace `?ref=` real y un comprobante.
+- Confirmar que `npm test -- --run` y `npm run build` pasan, luego commitear el fix.

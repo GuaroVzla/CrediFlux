@@ -254,10 +254,13 @@ export default function PagoPage() {
           <form onSubmit={searchClient} className="flex items-end gap-2">
             <label className={`${label} flex-1`}>
               Número de cédula
+              {/* Los gestores de autofill (extensiones) inyectan atributos como
+                  autofill-information/autofill-prediction antes de hidratar. */}
               <input
                 type="text"
                 inputMode="numeric"
                 autoComplete="off"
+                suppressHydrationWarning
                 value={dni}
                 onChange={(event) => {
                   setDni(event.target.value);
