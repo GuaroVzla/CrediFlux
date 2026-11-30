@@ -28,6 +28,7 @@ export default function PagoPage() {
   const [paymentType, setPaymentType] = useState('cuota');
   const [abono, setAbono] = useState(false);
   const [amount, setAmount] = useState('');
+  const [expectedAmount, setExpectedAmount] = useState('');
   const [receipt, setReceipt] = useState(null);
   const [noReceipt, setNoReceipt] = useState(false);
   const [paidAmountBs, setPaidAmountBs] = useState('');
@@ -59,16 +60,23 @@ export default function PagoPage() {
   const usdFromBs = noReceipt && rateValue > 0 && Number.isFinite(bsNum) && bsNum > 0
     ? Number((bsNum / rateValue).toFixed(2))
     : null;
-  const montoAPagar = Number(amount) || 0;
-  const deficitUsd = usdFromBs != null && montoAPagar > 0 && usdFromBs < montoAPagar - 0.009
-    ? Number((montoAPagar - usdFromBs).toFixed(2))
+  const expectedRef = Number(expectedAmount) || 0;
+  const montoIngresado = Number(amount) || 0;
+  const referenceAmount = expectedRef > 0 ? expectedRef : montoIngresado;
+  const deficitFromUsd = expectedRef > 0 && montoIngresado > 0 && montoIngresado < expectedRef - 0.009
+    ? Number((expectedRef - montoIngresado).toFixed(2))
     : 0;
+  const deficitFromBs = noReceipt && usdFromBs != null && referenceAmount > 0 && usdFromBs < referenceAmount - 0.009
+    ? Number((referenceAmount - usdFromBs).toFixed(2))
+    : 0;
+  const deficitUsd = noReceipt ? deficitFromBs : deficitFromUsd;
 
   const resetForm = () => {
     setSelected(null);
     setPaymentType('cuota');
     setAbono(false);
     setAmount('');
+    setExpectedAmount('');
     setReceipt(null);
     setNoReceipt(false);
     setPaidAmountBs('');
@@ -124,11 +132,15 @@ export default function PagoPage() {
     if (loan.type === 'dinero') {
       setPaymentType('interest_only');
       setAbono(false);
-      setAmount(loan.nextInstallment ? Number(loan.nextInstallment.amount).toFixed(2) : '');
+      const next = loan.nextInstallment ? Number(loan.nextInstallment.amount).toFixed(2) : '';
+      setAmount(next);
+      setExpectedAmount(next);
     } else {
       setPaymentType('cuota');
       setAbono(false);
-      setAmount(loan.nextInstallment ? Number(loan.nextInstallment.amount).toFixed(2) : '');
+      const next = loan.nextInstallment ? Number(loan.nextInstallment.amount).toFixed(2) : '';
+      setAmount(next);
+      setExpectedAmount(next);
     }
   };
 
@@ -137,9 +149,12 @@ export default function PagoPage() {
     setFormError('');
     if (!checked && selected?.type !== 'dinero') {
       setPaymentType('cuota');
-      setAmount(selected?.nextInstallment ? Number(selected.nextInstallment.amount).toFixed(2) : '');
+      const next = selected?.nextInstallment ? Number(selected.nextInstallment.amount).toFixed(2) : '';
+      setAmount(next);
+      setExpectedAmount(next);
     } else if (checked && selected?.type !== 'dinero') {
       setPaymentType('abono');
+      setExpectedAmount('');
     }
   };
 
@@ -147,9 +162,12 @@ export default function PagoPage() {
     setPaymentType(type);
     setFormError('');
     if (type === 'interest_only') {
-      setAmount(selected?.nextInstallment ? Number(selected.nextInstallment.amount).toFixed(2) : '');
+      const next = selected?.nextInstallment ? Number(selected.nextInstallment.amount).toFixed(2) : '';
+      setAmount(next);
+      setExpectedAmount(next);
     } else {
       setAmount('');
+      setExpectedAmount('');
     }
   };
 
@@ -557,12 +575,6 @@ export default function PagoPage() {
                       Equivalente calculado: <span className="font-semibold text-emerald-300">{usdFromBs != null ? `$${usdFromBs.toFixed(2)}` : '$0.00'}</span>
                       {rateValue <= 0 && <span className="text-amber-300"> · Tasa no disponible; no se puede calcular el equivalente.</span>}
                     </p>
-
-                    {deficitUsd > 0 && (
-                      <p role="status" className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-                        Para el próximo pago de intereses se le sumará el restante de ${deficitUsd.toFixed(2)}
-                      </p>
-                    )}
                   </div>
                 )}
                 {!noReceipt && previewUrl && (
@@ -573,6 +585,12 @@ export default function PagoPage() {
                   />
                 )}
               </div>
+
+              {deficitUsd > 0 && (
+                <p role="status" className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                  Para el próximo pago de intereses se le sumará el restante de ${deficitUsd.toFixed(2)}
+                </p>
+              )}
 
               {formError && (
                 <p role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
