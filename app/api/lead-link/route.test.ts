@@ -48,6 +48,8 @@ describe('/api/lead-link', () => {
     expect(body.success).toBe(true)
     expect(resolveLeadLinkToken(body.token)).toBe('usr_1')
     expect(body.path).toMatch(/^\/solicitar\?ref=/)
+    expect(body.shortPath).toMatch(/^\/solicitud\?ref=/)
+    expect(body.paymentPath).toMatch(/^\/pago\?ref=/)
   })
 
   it('bloquea a usuarios sin permiso', async () => {

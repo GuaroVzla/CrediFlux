@@ -33,6 +33,8 @@ export async function GET(request) {
       success: true,
       token,
       path: `/solicitar?ref=${encodeURIComponent(token)}`,
+      shortPath: `/solicitud?ref=${encodeURIComponent(token)}`,
+      paymentPath: `/pago?ref=${encodeURIComponent(token)}`,
     });
   } catch (error) {
     console.error('Lead link GET error:', error);

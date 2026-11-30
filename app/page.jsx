@@ -49,6 +49,14 @@ import { computeOperatingCapital } from '@/modules/capital/operating-capital';
 
 const PATTERN_FALLBACK_IMAGE = '/uploads/sample-voucher.svg';
 
+/** Etiquetas visibles para los reportes de pago recibidos por el enlace público. */
+const PAYMENT_REPORT_TYPE_LABELS = {
+  cuota: 'Pago de cuota',
+  abono: 'Abono',
+  interest_only: 'Pago de intereses',
+  capital: 'Abono a capital',
+};
+
 /** Estado inicial del modal de baja de financiamientos (selección de motivo + confirmación). */
 const emptyDeleteLoanModal = () => ({
   open: false,
@@ -191,6 +199,14 @@ export default function CrediFluxApp() {
   const pendingLeads = leads.filter(l => l && l.status === 'pendiente');
   const pendingLeadCount = pendingLeads.length;
 
+  // Reportes de pago enviados desde el enlace público /pago. Conviven en la
+  // misma bandeja que las solicitudes, pero se distinguen visualmente.
+  const [paymentReports, setPaymentReports] = useState([]);
+  const [paymentReportBusyId, setPaymentReportBusyId] = useState(null);
+  const [receiptPreview, setReceiptPreview] = useState({ open: false, url: '', title: '' });
+  const pendingPaymentReports = paymentReports.filter(r => r && r.status === 'pendiente');
+  const pendingPaymentReportCount = pendingPaymentReports.length;
+
   // Capital (Aportes y Retiros)
   const [capitalModal, setCapitalModal] = useState({ open: false, tab: 'movimiento', type: 'APORTE_CAPITAL', amount: '', notes: '', loading: false });
   const [capitalMovements, setCapitalMovements] = useState([]);
@@ -266,7 +282,7 @@ export default function CrediFluxApp() {
   }, [productModal.open, productModal.data]);
   const [loanModal, setLoanModal] = useState({ open: false, data: null });
   const [loanSaving, setLoanSaving] = useState(false);
-  const [leadLinkModal, setLeadLinkModal] = useState({ open: false, url: '', loading: false, copied: false, error: '' });
+  const [leadLinkModal, setLeadLinkModal] = useState({ open: false, solicitudUrl: '', pagoUrl: '', loading: false, copied: '', error: '' });
   const [quickPayModal, setQuickPayModal] = useState({ open: false, loan: null });
   const [quickPayMode, setQuickPayMode] = useState('cuota');
   const [cashPaymentType, setCashPaymentType] = useState('capital');
@@ -515,6 +531,7 @@ export default function CrediFluxApp() {
   useEffect(() => {
     const handleEscape = (event) => {
       if (event.key !== 'Escape') return;
+      if (receiptPreview.open) { setReceiptPreview({ open: false, url: '', title: '' }); return; }
       if (capitalModal.open) { setCapitalModal(prev => ({ ...prev, open: false })); return; }
       if (newUserModal) { setNewUserModal(false); return; }
       if (editUserModal.open) { setEditUserModal({ open: false, user: null }); return; }
@@ -523,7 +540,7 @@ export default function CrediFluxApp() {
       if (blacklistModal) { setBlacklistModal(false); return; }
       if (clientModal.open) { setClientModal({ open: false, data: null }); return; }
       if (loanModal.open) { setLoanModal({ open: false, data: null }); return; }
-      if (leadLinkModal.open) { setLeadLinkModal({ open: false, url: '', loading: false, copied: false, error: '' }); return; }
+      if (leadLinkModal.open) { setLeadLinkModal({ open: false, solicitudUrl: '', pagoUrl: '', loading: false, copied: '', error: '' }); return; }
       if (quickPayModal.open) {
         setQuickPayModal({ open: false, loan: null });
         setQuickPayAmount('');
@@ -542,7 +559,7 @@ export default function CrediFluxApp() {
     capitalModal.open, newUserModal, editUserModal.open, historyModal,
     deleteLoanModal.open, blacklistModal, clientModal.open, loanModal.open,
     leadLinkModal.open, quickPayModal.open, productModal.open, patternModal, purgeModal.open,
-    viewHistoryClient, manualRecord.open
+    viewHistoryClient, manualRecord.open, receiptPreview.open
   ]);
 
   // Escucha solicitudes creadas desde el formulario público (/solicitar) en
@@ -826,12 +843,13 @@ export default function CrediFluxApp() {
       // Una sola petición para los 7 módulos (una sola lectura del estado en el
       // servidor). Si el endpoint agregado falla, se mantiene el comportamiento
       // legado de 7 peticiones para no romper la sincronización.
-      let resClients, resProducts, resLoans, resPayments, resEcom, resSettings, resCapital, resLeads;
+      let resClients, resProducts, resLoans, resPayments, resEcom, resSettings, resCapital, resLeads, resPaymentReports;
       try {
         const resDashboard = await fetch('/api/dashboard', { headers });
         const dashboard = await resDashboard.json();
         if (!dashboard.success) throw new Error(dashboard.error || 'Dashboard no disponible');
         resLeads = dashboard.leads;
+        resPaymentReports = dashboard.paymentReports;
         resClients = dashboard.clients;
         resProducts = dashboard.products;
         resLoans = dashboard.loans;
@@ -840,14 +858,15 @@ export default function CrediFluxApp() {
         resSettings = dashboard.settings;
         resCapital = dashboard.capitalMovements;
       } catch (dashboardError) {
-        [resClients, resProducts, resLoans, resPayments, resEcom, resSettings, resCapital] = await Promise.all([
+        [resClients, resProducts, resLoans, resPayments, resEcom, resSettings, resCapital, resPaymentReports] = await Promise.all([
           fetch('/api/clients', { headers }).then(r => r.json()),
           fetch('/api/products', { headers }).then(r => r.json()),
           fetch('/api/loans', { headers }).then(r => r.json()),
           fetch('/api/payments', { headers }).then(r => r.json()),
           fetch('/api/ecommerce', { headers }).then(r => r.json()),
           fetch('/api/settings', { headers }).then(r => r.json()),
-          fetch('/api/capital-movements', { headers }).then(r => r.json())
+          fetch('/api/capital-movements', { headers }).then(r => r.json()),
+          fetch('/api/payment-reports', { headers }).then(r => r.json())
         ]);
       }
 
@@ -878,6 +897,7 @@ export default function CrediFluxApp() {
       }
       if (resLoans.success) setLoans(resLoans.loans);
       if (resLeads?.success) setLeads(resLeads.leads || []);
+      if (resPaymentReports?.success) setPaymentReports(resPaymentReports.paymentReports || []);
       if (resPayments?.success) setPayments(resPayments.payments || []);
       if (resEcom.success) setEcommerceData(resEcom);
 
@@ -1036,10 +1056,43 @@ export default function CrediFluxApp() {
     }
   };
 
+  /**
+   * Resuelve un reporte de pago enviado desde /pago. Aprobar registra el pago
+   * real en la cartera; rechazar sólo retira el reporte de pendientes.
+   */
+  const handlePaymentReportDecision = async (report, decision) => {
+    if (isUserExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
+    if (!report?.id || paymentReportBusyId) return;
+    setPaymentReportBusyId(String(report.id));
+    try {
+      const savedUser = localStorage.getItem('crediflux_user') || localStorage.getItem('ricardo_user');
+      const userId = savedUser ? JSON.parse(savedUser).id : '';
+      const res = await fetch('/api/payment-reports', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'x-user-id': userId || currentUser?.id || '' },
+        body: JSON.stringify({ id: report.id, decision }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data.licenseExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
+      if (!res.ok || !data.success) {
+        notify(data.error || 'No se pudo resolver el reporte de pago', 'error');
+        return;
+      }
+      await fetchAllData();
+      notify(data.message || (decision === 'approve'
+        ? 'Reporte aprobado y pago registrado.'
+        : 'Reporte de pago rechazado.'));
+    } catch (err) {
+      notify(err?.message || 'Error de conexión al resolver el reporte de pago', 'error');
+    } finally {
+      setPaymentReportBusyId(null);
+    }
+  };
+
   /** Enlace compartible del formulario público. */
   const copyShareLink = async () => {
     try {
-      const link = `${window.location.origin}/solicitar`;
+      const link = `${window.location.origin}/solicitud`;
       if (navigator?.clipboard?.writeText) {
         await navigator.clipboard.writeText(link);
       } else {
@@ -1054,14 +1107,14 @@ export default function CrediFluxApp() {
       notify('Enlace del formulario copiado al portapapeles.');
       setTimeout(() => setShareCopied(false), 2500);
     } catch {
-      notify('No se pudo copiar el enlace. Cópialo manualmente: /solicitar', 'error');
+      notify('No se pudo copiar el enlace. Cópialo manualmente: /solicitud', 'error');
     }
   };
 
-  /** Enlace único del usuario autenticado para recibir solicitudes. */
+  /** Enlaces únicos del usuario autenticado: solicitud y reporte de pagos. */
   const openLeadLinkModal = async () => {
     if (isUserExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
-    setLeadLinkModal({ open: true, url: '', loading: true, copied: false, error: '' });
+    setLeadLinkModal({ open: true, solicitudUrl: '', pagoUrl: '', loading: true, copied: '', error: '' });
     try {
       const savedUser = localStorage.getItem('crediflux_user') || localStorage.getItem('ricardo_user');
       const userId = savedUser ? JSON.parse(savedUser).id : '';
@@ -1073,11 +1126,16 @@ export default function CrediFluxApp() {
       if (!res.ok || !data.success || !data.path) {
         throw new Error(data.error || 'No se pudo generar tu enlace');
       }
+      const tokenMatch = String(data.path).match(/[?&]ref=([^&]+)/);
+      const ref = tokenMatch ? tokenMatch[1] : '';
+      const solicitudPath = data.shortPath || data.path;
+      const pagoPath = data.paymentPath || `/pago${ref ? `?ref=${ref}` : ''}`;
       setLeadLinkModal({
         open: true,
-        url: `${window.location.origin}${data.path}`,
+        solicitudUrl: `${window.location.origin}${solicitudPath}`,
+        pagoUrl: `${window.location.origin}${pagoPath}`,
         loading: false,
-        copied: false,
+        copied: '',
         error: ''
       });
     } catch (err) {
@@ -1089,8 +1147,8 @@ export default function CrediFluxApp() {
     }
   };
 
-  const copyLeadLink = async () => {
-    const url = leadLinkModal.url;
+  const copyLeadLink = async (kind = 'solicitud') => {
+    const url = kind === 'pago' ? leadLinkModal.pagoUrl : leadLinkModal.solicitudUrl;
     if (!url) return;
     try {
       if (navigator?.clipboard?.writeText) {
@@ -1103,9 +1161,9 @@ export default function CrediFluxApp() {
         document.execCommand('copy');
         document.body.removeChild(input);
       }
-      setLeadLinkModal(prev => ({ ...prev, copied: true }));
-      notify('Enlace de solicitud copiado al portapapeles.');
-      setTimeout(() => setLeadLinkModal(prev => ({ ...prev, copied: false })), 2200);
+      setLeadLinkModal(prev => ({ ...prev, copied: kind }));
+      notify(kind === 'pago' ? 'Enlace de pago copiado al portapapeles.' : 'Enlace de solicitud copiado al portapapeles.');
+      setTimeout(() => setLeadLinkModal(prev => ({ ...prev, copied: '' })), 2200);
     } catch {
       notify('No se pudo copiar el enlace. Cópialo manualmente desde el cuadro.', 'error');
     }
@@ -3160,6 +3218,79 @@ export default function CrediFluxApp() {
                   </div>
 
                   <div className="space-y-4">
+                    {/* Reportes de pago enviados desde el enlace público /pago */}
+                    {pendingPaymentReportCount > 0 && (
+                      <div className="space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-xs font-bold uppercase tracking-wide text-cyan-400">
+                            Reportes de pago ({pendingPaymentReportCount})
+                          </p>
+                          <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300' : 'border-cyan-300 bg-cyan-50 text-cyan-800'}`}>
+                            Requieren comprobante
+                          </span>
+                        </div>
+                        {pendingPaymentReports.slice(0, 4).map(report => (
+                          <div key={report.id} className={`flex flex-col gap-3 rounded-2xl border p-3 sm:flex-row sm:items-center sm:justify-between ${themeDark ? 'border-cyan-500/25 bg-cyan-500/5' : 'border-cyan-200 bg-cyan-50/70'}`}>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200' : 'border-cyan-300 bg-cyan-100 text-cyan-900'}`}>
+                                  Reporte de pago
+                                </span>
+                                <h5 className={`truncate text-sm font-semibold ${themeDark ? 'text-slate-100' : 'text-slate-900'}`}>
+                                  {report.clientName} <span className={`text-xs font-normal ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>({report.dni})</span>
+                                </h5>
+                              </div>
+                              <p className={`mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs leading-snug ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                                <span className={`font-medium ${themeDark ? 'text-slate-300' : 'text-slate-700'}`}>{report.productName || (report.loanType === 'dinero' ? 'Préstamo de dinero' : 'Financiamiento')}</span>
+                                <span aria-hidden="true">•</span>
+                                <span>{PAYMENT_REPORT_TYPE_LABELS[report.paymentType] || 'Pago'}</span>
+                                <span aria-hidden="true">•</span>
+                                <span className="font-bold tabular-nums text-cyan-300">{fmtUsd(report.amount)}</span>
+                                {report.reportedDate && (
+                                  <>
+                                    <span aria-hidden="true">•</span>
+                                    <span>{report.reportedDate}</span>
+                                  </>
+                                )}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button type="button"
+                                aria-label={`Ver comprobante de ${report.clientName}`}
+                                title="Ver comprobante"
+                                disabled={!report.receiptUrl}
+                                onClick={() => setReceiptPreview({
+                                  open: true,
+                                  url: report.receiptUrl || '',
+                                  title: `Comprobante de ${report.clientName} · ${fmtUsd(report.amount)}`
+                                })}
+                                className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-2 text-cyan-300 hover:bg-cyan-500/20 disabled:opacity-40"
+                              >
+                                <Eye className="h-4 w-4" />
+                              </button>
+                              <button type="button"
+                                disabled={paymentReportBusyId === String(report.id)}
+                                onClick={() => handlePaymentReportDecision(report, 'reject')}
+                                className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-bold text-rose-400 hover:bg-rose-500/20 disabled:opacity-50"
+                              >
+                                Rechazar
+                              </button>
+                              <button type="button"
+                                disabled={paymentReportBusyId === String(report.id)}
+                                onClick={() => handlePaymentReportDecision(report, 'approve')}
+                                className="rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-600 disabled:opacity-50"
+                              >
+                                {paymentReportBusyId === String(report.id) ? 'Procesando…' : 'Aprobar'}
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                        {pendingPaymentReportCount > 4 && (
+                          <p className="text-center text-xs text-slate-400">y {pendingPaymentReportCount - 4} reportes más…</p>
+                        )}
+                      </div>
+                    )}
+
                     {/* Solicitudes enviadas desde el enlace público */}
                     {pendingLeadCount > 0 && (
                       <div className="space-y-2.5">
@@ -3215,7 +3346,7 @@ export default function CrediFluxApp() {
                       </div>
                     )}
 
-                    {urgentCount === 0 && pendingLeadCount === 0 ? (
+                    {urgentCount === 0 && pendingLeadCount === 0 && pendingPaymentReportCount === 0 ? (
                       <div className="text-center py-10 text-slate-400">
                         <CheckCircle className="w-10 h-10 text-emerald-400 mx-auto mb-2 opacity-70" />
                         <p className="text-sm font-medium">Toda la cartera está al día y no hay solicitudes pendientes.</p>
@@ -3286,10 +3417,10 @@ export default function CrediFluxApp() {
                     <ArrowUpRight className="w-4 h-4" />
                   </button>
                   <button type="button"
-                    onClick={copyShareLink}
+                    onClick={openLeadLinkModal}
                     className={`w-full flex items-center justify-between p-3 rounded-2xl font-semibold text-xs transition-all border ${themeDark ? 'bg-teal-500/10 hover:bg-teal-500/20 border-teal-500/20 text-teal-300' : 'bg-teal-50 hover:bg-teal-100 border-teal-300 text-teal-950 shadow-sm'}`}
                   >
-                    <span className="flex items-center gap-2"><FileText className="w-4 h-4" />{shareCopied ? '¡Enlace copiado!' : 'Compartir link de solicitudes'}</span>
+                    <span className="flex items-center gap-2"><FileText className="w-4 h-4" />Link de solicitud y pago</span>
                     <ArrowUpRight className="w-4 h-4" />
                   </button>
                   <button type="button"
@@ -7718,39 +7849,112 @@ export default function CrediFluxApp() {
                 <Link2 className="w-4 h-4 text-emerald-400" />
                 <h3 className="text-sm font-bold text-slate-200">Link de Solicitud y Pagos</h3>
               </div>
-              <button type="button" aria-label="Cerrar" onClick={() => setLeadLinkModal({ open: false, url: '', loading: false, copied: false, error: '' })} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200">
+              <button type="button" aria-label="Cerrar" onClick={() => setLeadLinkModal({ open: false, solicitudUrl: '', pagoUrl: '', loading: false, copied: '', error: '' })} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200">
                 <X className="w-4 h-4" />
               </button>
             </div>
             <div className="space-y-4 p-5">
               <p className={`text-xs leading-relaxed ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                Comparte este enlace con tus clientes. Las solicitudes enviadas desde aquí llegarán únicamente a tu panel.
+                Dos enlaces independientes con rutas cortas, listos para WhatsApp o redes sociales. Ambos llegan únicamente a tu panel.
               </p>
               {leadLinkModal.loading ? (
                 <div className={`rounded-xl border px-3 py-6 text-center text-xs ${themeDark ? 'border-slate-700 bg-slate-800/50 text-slate-400' : 'border-slate-200 bg-slate-50 text-slate-500'}`}>
-                  Generando tu enlace…
+                  Generando tus enlaces…
                 </div>
               ) : leadLinkModal.error ? (
                 <p role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">{leadLinkModal.error}</p>
               ) : (
                 <>
-                  <label className={`block text-[11px] font-semibold uppercase tracking-wide ${themeDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                    Tu enlace público
-                    <input
-                      readOnly
-                      aria-label="URL pública de solicitudes"
-                      value={leadLinkModal.url}
-                      onFocus={(e) => e.target.select()}
-                      className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-xs font-medium tabular-nums outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`}
-                    />
-                  </label>
-                  <button type="button" onClick={copyLeadLink} className={`w-full rounded-xl px-4 py-2.5 text-xs font-bold flex items-center justify-center gap-2 transition-colors ${leadLinkModal.copied ? 'bg-emerald-400 text-slate-950' : 'bg-emerald-500 hover:bg-emerald-600 text-slate-950'}`}>
-                    {leadLinkModal.copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                    {leadLinkModal.copied ? 'Copiado' : 'Copiar'}
-                  </button>
+                  {/* Enlace de solicitud */}
+                  <div className={`rounded-2xl border p-3 ${themeDark ? 'border-emerald-500/25 bg-emerald-500/5' : 'border-emerald-200 bg-emerald-50/70'}`}>
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <p className={`text-xs font-bold ${themeDark ? 'text-emerald-300' : 'text-emerald-800'}`}>Link de Solicitud</p>
+                      <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-emerald-300 bg-emerald-100 text-emerald-800'}`}>
+                        /solicitud
+                      </span>
+                    </div>
+                    <label className={`block text-[11px] font-semibold uppercase tracking-wide ${themeDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                      Para nuevos préstamos o financiamientos
+                      <input
+                        readOnly
+                        aria-label="URL pública de solicitudes"
+                        value={leadLinkModal.solicitudUrl}
+                        onFocus={(e) => e.target.select()}
+                        className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-xs font-medium tabular-nums outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`}
+                      />
+                    </label>
+                    <button type="button" onClick={() => copyLeadLink('solicitud')} className={`mt-2 w-full rounded-xl px-4 py-2 text-xs font-bold flex items-center justify-center gap-2 transition-colors ${leadLinkModal.copied === 'solicitud' ? 'bg-emerald-400 text-slate-950' : 'bg-emerald-500 hover:bg-emerald-600 text-slate-950'}`}>
+                      {leadLinkModal.copied === 'solicitud' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                      {leadLinkModal.copied === 'solicitud' ? 'Copiado' : 'Copiar enlace de solicitud'}
+                    </button>
+                  </div>
+
+                  {/* Enlace de pago */}
+                  <div className={`rounded-2xl border p-3 ${themeDark ? 'border-cyan-500/25 bg-cyan-500/5' : 'border-cyan-200 bg-cyan-50/70'}`}>
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <p className={`text-xs font-bold ${themeDark ? 'text-cyan-300' : 'text-cyan-800'}`}>Link de Pago</p>
+                      <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300' : 'border-cyan-300 bg-cyan-100 text-cyan-800'}`}>
+                        /pago
+                      </span>
+                    </div>
+                    <label className={`block text-[11px] font-semibold uppercase tracking-wide ${themeDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                      Para que tus clientes reporten sus pagos con comprobante
+                      <input
+                        readOnly
+                        aria-label="URL pública de pagos"
+                        value={leadLinkModal.pagoUrl}
+                        onFocus={(e) => e.target.select()}
+                        className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-xs font-medium tabular-nums outline-none focus:ring-2 focus:ring-cyan-500/30 ${settingsFieldTheme}`}
+                      />
+                    </label>
+                    <button type="button" onClick={() => copyLeadLink('pago')} className={`mt-2 w-full rounded-xl px-4 py-2 text-xs font-bold flex items-center justify-center gap-2 transition-colors ${leadLinkModal.copied === 'pago' ? 'bg-cyan-400 text-slate-950' : 'bg-cyan-500 hover:bg-cyan-600 text-slate-950'}`}>
+                      {leadLinkModal.copied === 'pago' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                      {leadLinkModal.copied === 'pago' ? 'Copiado' : 'Copiar enlace de pago'}
+                    </button>
+                  </div>
                 </>
               )}
             </div>
+          </div>
+        </div>
+      )}
+      {/* MODAL: VISTA PREVIA DEL COMPROBANTE DE PAGO                  */}
+      {/* ============================================================== */}
+      {receiptPreview.open && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/85 p-3 backdrop-blur-sm sm:p-4" role="dialog" aria-modal="true" aria-label="Comprobante de pago">
+          <div className={`flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border shadow-2xl ${settingsModalCls}`}>
+            <div className={`flex items-center justify-between gap-3 border-b px-4 py-3 ${settingsModalBorderCls}`}>
+              <div className="min-w-0">
+                <h3 className="truncate text-sm font-bold text-slate-100">Comprobante de pago</h3>
+                <p className="truncate text-[11px] text-slate-400">{receiptPreview.title}</p>
+              </div>
+              <button type="button" aria-label="Cerrar" onClick={() => setReceiptPreview({ open: false, url: '', title: '' })} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto bg-slate-950/60 p-3">
+              {receiptPreview.url ? (
+                <img
+                  src={receiptPreview.url}
+                  alt="Comprobante enviado por el cliente"
+                  className="mx-auto max-h-[70vh] w-auto max-w-full rounded-xl border border-slate-700 object-contain"
+                />
+              ) : (
+                <p className="py-10 text-center text-xs text-slate-400">El comprobante no está disponible.</p>
+              )}
+            </div>
+            {receiptPreview.url && (
+              <div className="border-t border-slate-800 px-4 py-3">
+                <a
+                  href={receiptPreview.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-xs font-bold text-cyan-300 hover:bg-cyan-500/20"
+                >
+                  <Eye className="h-4 w-4" /> Abrir original
+                </a>
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -17,7 +17,13 @@ function applyNoStore(response: NextResponse) {
 }
 
 /** Rutas API públicas: no requieren sesión (debe coincidir con middleware.ts). */
-const PUBLIC_API_PATHS = new Set(['/api/auth', '/api/binance-p2p', '/api/health', '/api/lead-requests']);
+const PUBLIC_API_PATHS = new Set([
+  '/api/auth',
+  '/api/binance-p2p',
+  '/api/health',
+  '/api/lead-requests',
+  '/api/payment-link',
+]);
 
 function requiresApiAuth(pathname: string): boolean {
   return (

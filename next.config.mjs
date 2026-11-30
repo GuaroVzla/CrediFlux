@@ -33,6 +33,13 @@ const nextConfig = {
         destination: '/',
         permanent: false,
       },
+      // Enlaces cortos para compartir por WhatsApp/redes. La query `?ref=...`
+      // se conserva automáticamente en la redirección.
+      {
+        source: '/solicitud',
+        destination: '/solicitar',
+        permanent: false,
+      },
     ];
   },
 

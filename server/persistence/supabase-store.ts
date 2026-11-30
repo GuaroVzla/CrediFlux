@@ -101,6 +101,7 @@ function badRequest(error: { message: string } | null, context: string) {
 const SCOPED_COLUMNS: Record<string, string> = {
   clients: 'id, user_id, name, dni, phone, address, trust_level, credit_limit, notes, is_active, created_at, updated_at',
   lead_requests: 'id, user_id, name, dni, phone, address, product_id, product_name, quantity, down_payment, installment_count, interest_rate, principal, estimated_total, estimated_installment, status, notes, decided_at, decided_by, client_id, loan_id, metadata, created_at, updated_at',
+  payment_reports: 'id, user_id, client_id, client_name, dni, loan_id, loan_type, product_name, payment_type, amount, reported_date, receipt_url, receipt_mime, status, notes, metadata, decided_at, decided_by, created_at, updated_at',
   products: 'id, user_id, name, category, is_cash, installment_rates, is_active, cost_price, sale_price, profit_margin_percent, manual_sale_price, stock, created_at, updated_at',
   loans: 'id, user_id, client_id, client_name, type, product_id, product_name, principal, down_payment, financed_amount, interest_rate, total_amount, installment_count, installment_amount, frequency, start_date, notes, status, archived, archived_at, archive_reason, final_status, metadata, created_at, updated_at',
   loan_installments: 'id, loan_id, installment_number, due_date, amount, paid, paid_date, receipt_ref',
@@ -130,6 +131,7 @@ function emptyState() {
     settings: {},
     users: [],
     leads: [],
+    paymentReports: [],
     clients: [],
     products: [],
     loans: [],
@@ -310,7 +312,7 @@ async function getScopedState(auth: RequestAuth): Promise<AnyRecord> {
   const supabase = auth.supabase!;
   const userId = auth.userId!;
 
-  const [profileResult, settingsResult, trustResult, leads, clients, products, loans, installments, payments, ecommerce, blacklist, patterns, rates, p2p, capital] =
+  const [profileResult, settingsResult, trustResult, leads, paymentReports, clients, products, loans, installments, payments, ecommerce, blacklist, patterns, rates, p2p, capital] =
     await Promise.all([
       supabase.from('profiles')
         .select('id, username, full_name, company_name, email, address, phone, role, is_active, license_key, license_status, license_assigned_at, license_expires_at, license_duration_months, monthly_capitals, created_at, updated_at')
@@ -322,6 +324,7 @@ async function getScopedState(auth: RequestAuth): Promise<AnyRecord> {
         .select('tier, label, description, sort_order')
         .eq('user_id', userId).order('sort_order', { ascending: true }),
       readAll<any>(supabase, 'lead_requests', userId, { column: 'created_at', ascending: false }),
+      readAll<any>(supabase, 'payment_reports', userId, { column: 'created_at', ascending: false }),
       readAll<any>(supabase, 'clients', userId, { column: 'created_at', ascending: false }),
       readAll<any>(supabase, 'products', userId, { column: 'created_at', ascending: false }),
       readAll<any>(supabase, 'loans', userId, { column: 'created_at', ascending: false }),
@@ -365,6 +368,7 @@ async function getScopedState(auth: RequestAuth): Promise<AnyRecord> {
     settings,
     users: profiles.map(profileToLegacyUser).filter(Boolean),
     leads: leads.map(mapLead),
+    paymentReports: paymentReports.map(mapPaymentReport),
     clients: clients.map(mapClient),
     products: products.map(mapProduct),
     loans: loans.map((loan) => mapLoan(loan, installmentsByLoan.get(loan.id) || [])),
@@ -544,6 +548,31 @@ function mapLoan(row: AnyRecord, installments: any[]) {
     interestMode: row.metadata?.interestMode === 'fixed' ? 'fixed' : 'percent',
     interestAmount: num(row.metadata?.interestAmount, num(row.interest_rate ? (num(row.principal) * num(row.interest_rate)) / 100 : 0)),
     installments: installments.sort((a, b) => a.number - b.number),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapPaymentReport(row: AnyRecord) {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    clientId: row.client_id,
+    clientName: row.client_name || '',
+    dni: row.dni || '',
+    loanId: row.loan_id,
+    loanType: row.loan_type === 'dinero' ? 'dinero' : 'producto',
+    productName: row.product_name || '',
+    paymentType: row.payment_type,
+    amount: num(row.amount),
+    reportedDate: row.reported_date,
+    receiptUrl: row.receipt_url,
+    receiptMime: row.receipt_mime || '',
+    status: ['pendiente', 'aprobado', 'rechazado'].includes(row.status) ? row.status : 'pendiente',
+    notes: row.notes || '',
+    metadata: jsonObject(row.metadata),
+    decidedAt: row.decided_at,
+    decidedBy: row.decided_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

@@ -203,7 +203,7 @@ describe('M-009: page.jsx — invariantes de paginación y sesión', () => {
     expect(source).toContain("fetch('/api/lead-requests'")
     expect(source).toContain('leadId: lead.id')
     expect(source).toContain('leadId: draft.leadId || null')
-    expect(source).toContain('${window.location.origin}/solicitar')
+    expect(source).toContain('${window.location.origin}/solicitud')
     expect(source).toContain('Nuevas solicitudes de financiamiento')
   })
 
@@ -241,7 +241,9 @@ describe('M-009: page.jsx — invariantes de paginación y sesión', () => {
     expect(source).toContain('Link de Solicitud y Pagos')
     expect(source).toContain("fetch('/api/lead-link'")
     expect(source).toContain('URL pública de solicitudes')
-    expect(source).toContain("'Copiado' : 'Copiar'")
+    expect(source).toContain("'Copiado' : 'Copiar enlace de solicitud'")
+    expect(source).toContain("'Copiado' : 'Copiar enlace de pago'")
+    expect(source).toContain('URL pública de pagos')
     expect(source).toContain('navigator.clipboard.writeText(url)')
   })
 

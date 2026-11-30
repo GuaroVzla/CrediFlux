@@ -86,6 +86,25 @@ export function buildLeadsBody(db: any, user: any) {
 }
 
 // -----------------------------------------------------------------------------
+// REPORTES DE PAGO (enlace público /pago)
+// -----------------------------------------------------------------------------
+export function buildPaymentReportsBody(db: any, user: any) {
+  const reports = scopeRecords(db.paymentReports || [], user)
+    .slice()
+    .sort((a: any, b: any) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  return {
+    success: true,
+    paymentReports: reports.map((report: any) => ({
+      ...report,
+      status: ['pendiente', 'aprobado', 'rechazado'].includes(report.status)
+        ? report.status
+        : 'pendiente',
+    })),
+    pendingCount: reports.filter((report: any) => report.status === 'pendiente').length,
+  };
+}
+
+// -----------------------------------------------------------------------------
 // CLIENTS
 // -----------------------------------------------------------------------------
 export function buildClientsBody(db: any, user: any) {
