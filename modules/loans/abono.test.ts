@@ -25,26 +25,27 @@ describe('computeAbono', () => {
     expect(result.installmentAmount).toBe(100)
   })
 
-  it('acepta abonos parciales y reduce la cuota actual', () => {
+  it('pago parcial: marca la cuota actual como pagada y arrastra el remanente a la siguiente', () => {
     const result = computeAbono({ installments: schedule(), amount: 10.5 })
     expect(result.newBalance).toBe(289.5)
-    expect(result.remainingInstallments).toBe(3)
-    expect(result.settledInstallments).toBe(0)
-    expect(result.partialInstallment).toEqual({ number: 2, remaining: 89.5 })
-    expect(result.installmentAmount).toBe(89.5)
+    expect(result.remainingInstallments).toBe(2)
+    expect(result.settledInstallments).toBe(1)
+    expect(result.partialInstallment).toBeNull()
+    expect(result.installments[1]).toMatchObject({ number: 2, paid: true, amount: 100 })
+    expect(result.installments[2]).toMatchObject({ number: 3, paid: false, amount: 189.5 })
     expect(pendingBalance(result.installments)).toBe(289.5)
   })
 
-  it('divide el abono entre varias cuotas y deja la última parcial', () => {
+  it('divide el abono entre varias cuotas y arrastra el remanente a la siguiente', () => {
     const result = computeAbono({ installments: schedule(), amount: 250 })
     expect(result.newBalance).toBe(50)
     expect(result.remainingInstallments).toBe(1)
     expect(result.settledInstallments).toBe(2)
     expect(result.partialInstallment).toEqual({ number: 4, remaining: 50 })
-    expect(result.distribution.map(d => d.applied)).toEqual([100, 100, 50])
+    expect(result.installments[3]).toMatchObject({ number: 4, paid: false, amount: 50 })
   })
 
-  it('ajusta centavos en la cuota alcanzada por el abono', () => {
+  it('ajusta centavos: pago parcial cierra cuota actual y arrastra remanente a la siguiente', () => {
     const result = computeAbono({
       installments: [
         { number: 1, amount: 33.33, paid: false },
@@ -54,9 +55,11 @@ describe('computeAbono', () => {
       amount: 0.01,
     })
     expect(result.newBalance).toBe(99.99)
-    expect(result.partialInstallment).toEqual({ number: 1, remaining: 33.32 })
+    expect(result.installments[0]).toMatchObject({ number: 1, paid: true, amount: 33.33 })
+    expect(result.installments[1]).toMatchObject({ number: 2, paid: false, amount: 66.65 })
+    expect(result.partialInstallment).toBeNull()
     expect(pendingBalance(result.installments)).toBe(99.99)
-    expect(result.settledInstallments).toBe(0)
+    expect(result.settledInstallments).toBe(1)
   })
 
   it('liquida el financiamiento cuando el abono cubre el saldo', () => {
@@ -105,10 +108,40 @@ describe('computeInstallmentPayment', () => {
     expect(result.installments).toHaveLength(4)
   })
 
-  it('rechaza cuotas ya pagadas y montos distintos al de la cuota', () => {
+  it('pago parcial no-final: cuota actual pagada y remanente arrastrado a la siguiente', () => {
+    const result = computeInstallmentPayment({
+      installments: schedule(),
+      installmentNumber: 2,
+      amount: 60,
+    })
+    expect(result.appliedAmount).toBe(60)
+    expect(result.installments.find(i => i.number === 2)).toMatchObject({ paid: true, amount: 100 })
+    expect(result.installments.find(i => i.number === 3)).toMatchObject({ paid: false, amount: 140 })
+    expect(result.newBalance).toBe(240)
+    expect(result.partialInstallment).toBeNull()
+  })
+
+  it('pago parcial en última cuota: queda parcial/pendiente con saldo restante', () => {
+    const result = computeInstallmentPayment({
+      installments: [
+        { number: 1, amount: 100, paid: true },
+        { number: 2, amount: 100, paid: true },
+        { number: 3, amount: 100, paid: false, dueDate: '2026-04-01' },
+      ],
+      installmentNumber: 3,
+      amount: 60,
+    })
+    expect(result.appliedAmount).toBe(60)
+    expect(result.installments.find(i => i.number === 3)).toMatchObject({ paid: false, amount: 40 })
+    expect(result.partialInstallment).toEqual({ number: 3, remaining: 40 })
+    expect(result.newBalance).toBe(40)
+    expect(result.settled).toBe(false)
+  })
+
+  it('rechaza cuotas ya pagadas y montos que superan la cuota', () => {
     expect(() => computeInstallmentPayment({ installments: schedule(), installmentNumber: 1 }))
       .toThrow(/ya fue cancelada/i)
-    expect(() => computeInstallmentPayment({ installments: schedule(), installmentNumber: 2, amount: 99 }))
-      .toThrow(/debe coincidir con la cuota/i)
+    expect(() => computeInstallmentPayment({ installments: schedule(), installmentNumber: 2, amount: 101 }))
+      .toThrow(/no puede superar la cuota/i)
   })
 })

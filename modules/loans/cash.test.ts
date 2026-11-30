@@ -93,7 +93,7 @@ describe('financiamientos de dinero — plan', () => {
 })
 
 describe('financiamientos de dinero — pago de intereses', () => {
-  it('aplica el pago a la cuota de interés pendiente', () => {
+  it('pago parcial de interés: cierra cuota actual y arrastra remanente a la siguiente', () => {
     const result = computeCashInterestOnlyPayment({
       installments: schedule(),
       amount: 100,
@@ -103,8 +103,9 @@ describe('financiamientos de dinero — pago de intereses', () => {
 
     expect(result.appliedAmount).toBe(100)
     expect(result.newBalance).toBe(1500)
-    expect(result.installments[0].amount).toBe(300)
-    expect(result.partialInstallment).toEqual({ number: 1, remaining: 300 })
+    expect(result.installments[0]).toMatchObject({ number: 1, paid: true, amount: 400 })
+    expect(result.installments[1]).toMatchObject({ number: 2, paid: false, amount: 700 })
+    expect(result.partialInstallment).toBeNull()
     expect(result.newRemainingPrincipal).toBe(800)
     expect(result.settled).toBe(false)
   })

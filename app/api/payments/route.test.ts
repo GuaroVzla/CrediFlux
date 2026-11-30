@@ -110,14 +110,13 @@ describe('POST /api/payments', () => {
 
     expect(res.status).toBe(200)
     expect(body.success).toBe(true)
-    expect(body.preview.settledInstallments).toBe(0)
+    expect(body.preview.settledInstallments).toBe(2)
     expect(body.preview.newBalance).toBe(50)
-    expect(body.preview.installmentAmount).toBe(16.67)
-    expect(body.preview.totalInstallments).toBe(4)
-    expect(body.preview.progressPercent).toBe(88)
+    expect(body.preview.remainingInstallments).toBe(1)
+    expect(body.preview.partialInstallment).toEqual({ number: 4, remaining: 50 })
     const { calculation } = mocks.applyLoanPayment.mock.calls[0][0]
-    expect(calculation.installments.filter((i: any) => i.paid).map((i: any) => i.number)).toEqual([1])
-    expect(calculation.installments.find((i: any) => i.number === 4)?.amount).toBe(16.66)
+    expect(calculation.installments.filter((i: any) => i.paid).map((i: any) => i.number)).toEqual([1, 2, 3])
+    expect(calculation.installments.find((i: any) => i.number === 4)).toMatchObject({ paid: false, amount: 50 })
   })
 
   it('registra pago de una cuota seleccionada', async () => {

@@ -8133,7 +8133,7 @@ export default function CrediFluxApp() {
                     <label htmlFor="quickpay-amount" className="block text-slate-300 font-semibold">
                       {isCashLoan
                         ? (cashPaymentType === 'interest_only' ? 'Monto de interés ($)' : 'Abono a monto base ($)')
-                        : (quickPayMode === 'cuota' ? 'Monto de la cuota ($)' : 'Monto del abono ($)')}
+                        : (quickPayMode === 'cuota' ? 'Monto a pagar ($)' : 'Monto del abono ($)')}
                     </label>
                     {!isCashLoan && quickPayMode === 'abono' && (
                       <button
@@ -8159,13 +8159,12 @@ export default function CrediFluxApp() {
                     type="number"
                     step="0.01"
                     min="0.01"
-                    max={isCashLoan ? (cashPaymentType === 'capital' ? remainingPrincipal.toFixed(2) : undefined) : currentBalance.toFixed(2)}
+                    max={isCashLoan ? (cashPaymentType === 'capital' ? remainingPrincipal.toFixed(2) : undefined) : (quickPayMode === 'cuota' ? Number(selected?.amount || 0).toFixed(2) : currentBalance.toFixed(2))}
                     value={quickPayAmount}
                     onChange={(e) => setQuickPayAmount(e.target.value)}
-                    readOnly={!isCashLoan && quickPayMode === 'cuota'}
                     placeholder="0.00"
                     required
-                    className={`w-full px-3 py-2 rounded-xl border font-bold ${!isCashLoan && quickPayMode === 'cuota' ? 'text-slate-300' : 'text-emerald-400'} ${settingsFieldTheme}`}
+                    className={`w-full px-3 py-2 rounded-xl border font-bold text-emerald-400 ${settingsFieldTheme}`}
                   />
                 </div>
 
@@ -8228,6 +8227,27 @@ export default function CrediFluxApp() {
                       </div>
                     </>
                   )}
+                  {(() => {
+                    if (!preview) return null;
+                    const carry = (preview.distribution || []).find((d) => d.settled && d.applied > 0 && d.applied < d.before);
+                    const carryTarget = carry ? (preview.distribution || []).find((d) => !d.settled && d.applied === 0 && d.number > carry.number) : null;
+                    if (carry && carryTarget) {
+                      const rem = Number((carry.before - carry.applied).toFixed(2));
+                      return (
+                        <p className="pt-1 text-amber-300 font-semibold">
+                          Cuota #{carry.number} se marca pagada; remanente ${rem.toFixed(2)} se arrastra a la cuota #{carryTarget.number} (${Number(carryTarget.after).toFixed(2)}).
+                        </p>
+                      );
+                    }
+                    if (preview.partialInstallment) {
+                      return (
+                        <p className="pt-1 text-amber-300 font-semibold">
+                          Última cuota: queda parcial/pendiente con ${Number(preview.partialInstallment.remaining).toFixed(2)} por pagar.
+                        </p>
+                      );
+                    }
+                    return null;
+                  })()}
                   {preview?.settled && (
                     <p className="pt-1 text-emerald-400 font-semibold">
                       El financiamiento queda liquidado.

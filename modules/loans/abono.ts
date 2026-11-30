@@ -159,8 +159,14 @@ export function buildPaymentResult(params: {
 }
 
 /**
- * Aplica un abono desde la primera cuota pendiente, marcando como pagadas las
- * cuotas que cubre íntegramente y restando el resto de la cuota parcial.
+ * Aplica un abono desde la primera cuota pendiente.
+ *
+ * Regla de pagos parciales:
+ * - Las cuotas cubiertas íntegramente se marcan como pagadas.
+ * - Si el abono cubre parcialmente la cuota actual, la cuota se marca como
+ *   `Pagada` y el remanente se suma a la próxima cuota inmediata.
+ * - Si la cuota parcial es la última del cronograma, queda pendiente/parcial
+ *   conservando el saldo restante (no se marca como pagada).
  */
 export function computeAbono(input: AbonoInput): AbonoCalculation {
   const { normalized, currentBalance, requested, applied, settled: settledAll } =
@@ -169,28 +175,64 @@ export function computeAbono(input: AbonoInput): AbonoCalculation {
   const distribution: AbonoDistributionItem[] = [];
   let remaining = applied;
 
-  for (const inst of normalized) {
+  for (let idx = 0; idx < normalized.length; idx += 1) {
+    const inst = normalized[idx];
     if (inst.paid || remaining <= 0) continue;
 
     const before = inst.amount;
     const appliedHere = roundMoney(Math.min(before, remaining));
     const after = roundMoney(before - appliedHere);
-
-    distribution.push({
-      number: inst.number,
-      before,
-      after,
-      applied: appliedHere,
-      settled: after <= 0,
-      partial: after > 0 && appliedHere > 0,
-    });
+    const nextPending = normalized.slice(idx + 1).find((candidate) => !candidate.paid) || null;
 
     if (after <= 0) {
+      distribution.push({
+        number: inst.number,
+        before,
+        after: 0,
+        applied: appliedHere,
+        settled: true,
+        partial: false,
+      });
       inst.paid = true;
       inst.paidDate = input.paidDate || inst.paidDate || null;
       inst.receiptRef = input.reference || inst.receiptRef || null;
+    } else if (nextPending) {
+      // Parcial con siguiente cuota: cerrar actual y arrastrar remanente.
+      distribution.push({
+        number: inst.number,
+        before,
+        after: 0,
+        applied: appliedHere,
+        settled: true,
+        partial: false,
+      });
+      inst.paid = true;
+      inst.paidDate = input.paidDate || inst.paidDate || null;
+      inst.receiptRef = input.reference || inst.receiptRef || null;
+      const nextBefore = nextPending.amount;
+      nextPending.amount = roundMoney(nextBefore + after);
+      distribution.push({
+        number: nextPending.number,
+        before: nextBefore,
+        after: nextPending.amount,
+        applied: 0,
+        settled: false,
+        partial: false,
+      });
     } else {
+      // Última cuota: conservar parcial/pendiente.
+      distribution.push({
+        number: inst.number,
+        before,
+        after,
+        applied: appliedHere,
+        settled: false,
+        partial: true,
+      });
       inst.amount = after;
+      inst.paid = false;
+      inst.paidDate = null;
+      inst.receiptRef = null;
     }
 
     remaining = roundMoney(remaining - appliedHere);
@@ -281,25 +323,41 @@ export function computeCashInterestOnlyPayment(input: CashPaymentInput): CashPay
 
   const distribution: AbonoDistributionItem[] = [];
   let remaining = value;
-  for (const inst of pending) {
+  for (let idx = 0; idx < pending.length; idx += 1) {
+    const inst = pending[idx];
     if (remaining <= 0) break;
     const before = inst.amount;
     const appliedHere = roundMoney(Math.min(before, remaining));
     const after = roundMoney(before - appliedHere);
-    distribution.push({
-      number: inst.number,
-      before,
-      after,
-      applied: appliedHere,
-      settled: after <= 0,
-      partial: after > 0 && appliedHere > 0,
-    });
+    const nextPending = pending.slice(idx + 1).find((candidate) => !candidate.paid) || null;
+
     if (after <= 0) {
+      distribution.push({
+        number: inst.number, before, after: 0, applied: appliedHere, settled: true, partial: false,
+      });
       inst.paid = true;
       inst.paidDate = input.paidDate || inst.paidDate || null;
       inst.receiptRef = input.reference || inst.receiptRef || null;
+    } else if (nextPending) {
+      distribution.push({
+        number: inst.number, before, after: 0, applied: appliedHere, settled: true, partial: false,
+      });
+      inst.paid = true;
+      inst.paidDate = input.paidDate || inst.paidDate || null;
+      inst.receiptRef = input.reference || inst.receiptRef || null;
+      const nextBefore = nextPending.amount;
+      nextPending.amount = roundMoney(nextBefore + after);
+      distribution.push({
+        number: nextPending.number, before: nextBefore, after: nextPending.amount, applied: 0, settled: false, partial: false,
+      });
     } else {
+      distribution.push({
+        number: inst.number, before, after, applied: appliedHere, settled: false, partial: true,
+      });
       inst.amount = after;
+      inst.paid = false;
+      inst.paidDate = null;
+      inst.receiptRef = null;
     }
     remaining = roundMoney(remaining - appliedHere);
   }
@@ -413,69 +471,12 @@ export function computeCashCapitalPayment(input: CashPaymentInput): CashPaymentC
 }
 
 /**
- * Abono libre para financiamientos de productos:
- * descuenta el monto abonado del saldo pendiente y redistribuye
- * el nuevo saldo restante entre las cuotas pendientes.
+ * Abono libre para financiamientos de productos.
+ *
+ * Usa la misma regla de pagos parciales: aplica desde la primera cuota
+ * pendiente, cierra cuotas cubiertas, y si hay remanente parcial lo arrastra a
+ * la próxima cuota inmediata (o lo deja pendiente si es la última).
  */
 export function computeProductFreeAbono(input: AbonoInput): AbonoCalculation {
-  const { normalized, currentBalance, requested, applied, settled } = validatePaymentAmount(
-    input.installments,
-    input.amount,
-    'abono',
-  );
-  const pending = normalized.filter((inst) => !inst.paid);
-  const newBalance = roundMoney(Math.max(0, currentBalance - applied));
-  const distribution: AbonoDistributionItem[] = [];
-
-  if (settled || newBalance <= 0) {
-    for (const inst of pending) {
-      distribution.push({
-        number: inst.number,
-        before: inst.amount,
-        after: 0,
-        applied: inst.amount,
-        settled: true,
-        partial: false,
-      });
-      inst.amount = 0;
-      inst.paid = true;
-      inst.paidDate = input.paidDate || inst.paidDate || null;
-      inst.receiptRef = input.reference || inst.receiptRef || null;
-    }
-  } else {
-    const perInstallment = roundMoney(newBalance / pending.length);
-    let distributed = 0;
-    pending.forEach((inst, idx) => {
-      const before = inst.amount;
-      const nextAmount =
-        idx === pending.length - 1
-          ? roundMoney(Math.max(0, newBalance - distributed))
-          : perInstallment;
-      distributed = roundMoney(distributed + nextAmount);
-      inst.amount = nextAmount;
-      distribution.push({
-        number: inst.number,
-        before,
-        after: nextAmount,
-        applied: idx === 0 ? applied : 0,
-        settled: false,
-        partial: false,
-      });
-    });
-  }
-
-  const remainingPending = normalized.filter((inst) => !inst.paid);
-  return {
-    requestedAmount: requested,
-    appliedAmount: applied,
-    currentBalance,
-    newBalance,
-    remainingInstallments: remainingPending.length,
-    settledInstallments: settled ? pending.length : 0,
-    partialInstallment: null,
-    installmentAmount: remainingPending[0]?.amount ?? 0,
-    settled,
-    installments: normalized,
-    distribution,
-  };
+  return computeAbono(input);
 }

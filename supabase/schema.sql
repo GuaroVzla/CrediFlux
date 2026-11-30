@@ -1147,15 +1147,15 @@ grant execute on function public.register_loan_abono to authenticated, service_r
 -- =============================================================================
 -- Pagos y abonos: cronograma, contador de cuotas y progreso
 -- -----------------------------------------------------------------------------
--- Reemplaza register_loan_abono para que TODO pago (cuota o abono) descuente
--- del cronograma:
---   1. bloquea la fila del prÃ©stamo (SELECT ... FOR UPDATE)
---   2. valida propiedad, estado y monto contra el saldo pendiente
---   3. aplica el dinero en orden a las cuotas pendientes: marca como pagadas
---      las que cubre y reduce el saldo de la cuota parcial
---   4. actualiza saldo, cuotas restantes, progreso y estado del prÃ©stamo
---   5. inserta el movimiento en `payments` en un Ãºnico CALL
--- El nÃºmero total de cuotas nunca se modifica.
+-- =============================================================================
+-- Pagos parciales: carryover del remanente a la siguiente cuota
+-- -----------------------------------------------------------------------------
+-- Regla de negocio:
+--   - Si un pago es menor a la cuota actual, la cuota se marca como Pagada y el
+--     remanente (cuota - pago) se suma a la próxima cuota inmediata.
+--   - Si la cuota parcial es la última del cronograma, NO se marca como Pagada;
+--     queda pendiente/parcial conservando el saldo restante.
+--   - Las cuotas cubiertas íntegramente se marcan como pagadas (sin cambios).
 -- =============================================================================
 
 create or replace function public.register_loan_abono(
@@ -1178,6 +1178,7 @@ as $$
 declare
   v_loan loans%rowtype;
   v_row record;
+  v_next record;
   v_pending_count integer;
   v_total_count integer;
   v_balance_installments numeric;
@@ -1190,6 +1191,7 @@ declare
   v_take numeric;
   v_after numeric;
   v_next_amount numeric;
+  v_next_before numeric;
   v_status text;
   v_settled boolean := false;
   v_settled_count integer := 0;
@@ -1269,7 +1271,8 @@ begin
   where loan_id = p_loan_id and user_id = p_user_id
     and coalesce(paid, false) = false;
 
-  -- AplicaciÃ³n secuencial: liquidar cuotas completas y reducir la parcial.
+  -- Aplicación secuencial con carryover: parcial no-final cierra cuota actual
+  -- y suma remanente a la siguiente; parcial final queda pendiente.
   v_remaining := v_applied;
   for v_row in
     select id, installment_number, amount
@@ -1285,16 +1288,16 @@ begin
     v_take := least(v_before, v_remaining);
     v_after := round(v_before - v_take, 2);
 
-    v_distribution := v_distribution || jsonb_build_array(jsonb_build_object(
-      'number', v_row.installment_number,
-      'before', v_before,
-      'after', v_after,
-      'applied', v_take,
-      'settled', v_after <= 0,
-      'partial', v_after > 0 and v_take > 0
-    ));
-
     if v_after <= 0 then
+      v_distribution := v_distribution || jsonb_build_array(jsonb_build_object(
+        'number', v_row.installment_number,
+        'before', v_before,
+        'after', 0,
+        'applied', v_take,
+        'settled', true,
+        'partial', false
+      ));
+
       update public.loan_installments
          set paid = true,
              paid_date = p_payment_date,
@@ -1304,13 +1307,69 @@ begin
 
       v_settled_count := v_settled_count + 1;
     else
-      update public.loan_installments
-         set amount = v_after,
-             updated_at = now()
-       where id = v_row.id;
+      -- Parcial: ¿hay siguiente cuota pendiente?
+      select id, installment_number, amount into v_next
+      from public.loan_installments
+      where loan_id = p_loan_id and user_id = p_user_id
+        and coalesce(paid, false) = false
+        and installment_number > v_row.installment_number
+      order by installment_number
+      limit 1
+      for update;
 
-      v_partial_number := v_row.installment_number;
-      v_partial_remaining := v_after;
+      if found then
+        -- Cerrar cuota actual y arrastrar remanente a la siguiente.
+        v_distribution := v_distribution || jsonb_build_array(jsonb_build_object(
+          'number', v_row.installment_number,
+          'before', v_before,
+          'after', 0,
+          'applied', v_take,
+          'settled', true,
+          'partial', false
+        ));
+
+        update public.loan_installments
+           set paid = true,
+               paid_date = p_payment_date,
+               receipt_ref = p_reference,
+               updated_at = now()
+         where id = v_row.id;
+
+        v_settled_count := v_settled_count + 1;
+
+        v_next_before := round(v_next.amount, 2);
+        update public.loan_installments
+           set amount = round(v_next_before + v_after, 2),
+               updated_at = now()
+         where id = v_next.id;
+
+        v_distribution := v_distribution || jsonb_build_array(jsonb_build_object(
+          'number', v_next.installment_number,
+          'before', v_next_before,
+          'after', round(v_next_before + v_after, 2),
+          'applied', 0,
+          'settled', false,
+          'partial', false
+        ));
+      else
+        -- Última cuota: queda parcial/pendiente con saldo restante.
+        v_distribution := v_distribution || jsonb_build_array(jsonb_build_object(
+          'number', v_row.installment_number,
+          'before', v_before,
+          'after', v_after,
+          'applied', v_take,
+          'settled', false,
+          'partial', true
+        ));
+
+        update public.loan_installments
+           set amount = v_after,
+               updated_at = now()
+         where id = v_row.id;
+
+        v_partial_number := v_row.installment_number;
+        v_partial_remaining := v_after;
+      end if;
     end if;
 
     v_remaining := round(v_remaining - v_take, 2);
@@ -1354,8 +1413,6 @@ begin
       and coalesce(paid, false) = false;
   end if;
 
-  -- Progreso monetario real: total pactado menos saldo pendiente. El total de
-  -- cuotas pactado (v_total_count) jamÃ¡s se reduce.
   v_original_total := round(v_loan.total_amount, 2);
   if v_original_total <= 0 then
     select coalesce(sum(amount), 0) into v_original_total
