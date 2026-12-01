@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DNI_ERROR, formatDni, isValidDni } from '@/shared/lib/contact-masks.js';
+import { computeAbonoPreview } from '@/modules/payments/abono-preview';
 
 const MAX_RECEIPT_BYTES = 4 * 1024 * 1024;
 
@@ -70,6 +71,24 @@ export default function PagoPage() {
     ? Number((referenceAmount - usdFromBs).toFixed(2))
     : 0;
   const deficitUsd = noReceipt ? deficitFromBs : deficitFromUsd;
+
+  useEffect(() => {
+    if (!noReceipt || rateValue <= 0) return;
+    const bs = Number(paidAmountBs);
+    if (Number.isFinite(bs) && bs > 0) {
+      setAmount((bs / rateValue).toFixed(2));
+    } else if (!paidAmountBs || Number(paidAmountBs) <= 0) {
+      setAmount('');
+    }
+  }, [noReceipt, paidAmountBs, rateValue]);
+
+  // Vista previa reactiva del abono: se recalcula en cada cambio del monto
+  // mientras el modo Abono está activo en un financiamiento de producto.
+  const effectivePreviewAmount = noReceipt && usdFromBs != null ? usdFromBs : amount;
+  const abonoPreview = useMemo(() => {
+    if (!selected || isCash || (!abono && !noReceipt)) return null;
+    return computeAbonoPreview(selected.pendingList || [], effectivePreviewAmount, today);
+  }, [selected, isCash, abono, noReceipt, effectivePreviewAmount, today]);
 
   const resetForm = () => {
     setSelected(null);
@@ -201,8 +220,25 @@ export default function PagoPage() {
     if (checked) {
       setReceipt(null);
       if (receiptInputRef.current) receiptInputRef.current.value = '';
+      const currentUsd = Number(amount);
+      if (Number.isFinite(currentUsd) && currentUsd > 0 && rateValue > 0) {
+        setPaidAmountBs((currentUsd * rateValue).toFixed(2));
+      } else {
+        setPaidAmountBs('');
+      }
     } else {
       setPaidAmountBs('');
+    }
+  };
+
+  const handlePaidAmountBsChange = (raw) => {
+    setPaidAmountBs(raw);
+    setFormError('');
+    const bs = Number(raw);
+    if (rateValue > 0 && Number.isFinite(bs) && bs > 0) {
+      setAmount((bs / rateValue).toFixed(2));
+    } else {
+      setAmount('');
     }
   };
 
@@ -256,6 +292,16 @@ export default function PagoPage() {
         return;
       }
       setSent(true);
+      // Notificar a otras pestañas (dashboard) que llegó un reporte de pago
+      // para que la bandeja y el KPI se refresquen sin recargar la página.
+      if (typeof window !== 'undefined' && typeof window.BroadcastChannel !== 'undefined') {
+        const bc = new window.BroadcastChannel('crediflux-payment-reports');
+        try {
+          bc.postMessage({ type: 'payment-report-created', reportId: data.reportId || null });
+        } finally {
+          bc.close();
+        }
+      }
     } catch {
       setFormError('No se pudo conectar con el servidor. Revisa tu conexión.');
     } finally {
@@ -264,7 +310,7 @@ export default function PagoPage() {
   };
 
   const card = 'rounded-2xl border border-slate-800 bg-slate-900/60 shadow-lg';
-  const field = 'w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3 py-2.5 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20';
+  const field = 'w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3 py-2.5 text-sm text-slate-100 outline-none placeholder:text-slate-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20';
   const label = 'block text-[11px] font-semibold uppercase tracking-wide text-slate-400';
 
   if (sent) {
@@ -290,7 +336,7 @@ export default function PagoPage() {
               Enviar otro reporte
             </button>
           </div>
-          <p className="text-center text-[11px] text-slate-500">
+          <p className="text-center text-[11px] text-slate-400">
             No cierres el reporte hasta que el administrador confirme el pago.
           </p>
         </div>
@@ -548,10 +594,7 @@ export default function PagoPage() {
                           step="0.01"
                           inputMode="decimal"
                           value={paidAmountBs}
-                          onChange={(event) => {
-                            setPaidAmountBs(event.target.value);
-                            setFormError('');
-                          }}
+                          onChange={(event) => handlePaidAmountBsChange(event.target.value)}
                           placeholder="0,00"
                           className={`${field} mt-1`}
                         />
@@ -570,7 +613,6 @@ export default function PagoPage() {
                         </div>
                       </div>
                     </div>
-
                     <p className="text-[11px] text-slate-400">
                       Equivalente calculado: <span className="font-semibold text-emerald-300">{usdFromBs != null ? `$${usdFromBs.toFixed(2)}` : '$0.00'}</span>
                       {rateValue <= 0 && <span className="text-amber-300"> · Tasa no disponible; no se puede calcular el equivalente.</span>}
@@ -616,6 +658,60 @@ export default function PagoPage() {
                   <div><dt className="inline">Intereses pendientes: </dt><dd className="inline font-semibold text-slate-100">{money(selected.pendingBalance)}</dd></div>
                   <div><dt className="inline">Cuotas de interés: </dt><dd className="inline font-semibold text-slate-100">{selected.pendingInstallments}</dd></div>
                 </dl>
+              ) : abonoPreview ? (
+                <>
+                <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs text-slate-400">
+                  <div><dt className="inline">Monto a abonar: </dt><dd className="inline font-semibold text-slate-100">{money(abonoPreview.requested)}</dd></div>
+                  <div><dt className="inline">Saldo actual: </dt><dd className="inline font-semibold text-slate-100">{money(abonoPreview.currentBalance)}</dd></div>
+                  <div><dt className="inline">Aplicado a vencidas: </dt><dd className="inline font-semibold text-amber-300">{money(abonoPreview.appliedToOverdue)}</dd></div>
+                  <div><dt className="inline">Aplicado a vigentes: </dt><dd className="inline font-semibold text-cyan-300">{money(abonoPreview.appliedToUpcoming)}</dd></div>
+                  <div><dt className="inline">Cuotas cubiertas: </dt><dd className="inline font-semibold text-slate-100">{abonoPreview.covered}</dd></div>
+                  <div><dt className="inline">Total aplicado: </dt><dd className="inline font-semibold text-emerald-300">{money(abonoPreview.applied)}</dd></div>
+                  <div className="col-span-2 pt-1 border-t border-slate-800">
+                    <dt className="inline">Nuevo saldo proyectado: </dt>
+                    <dd className="inline font-bold text-emerald-300">{money(abonoPreview.resultingBalance)}</dd>
+                  </div>
+                </dl>
+                {abonoPreview.requested <= 0 && (
+                  <p className="mt-2 text-[11px] text-slate-400">Ingresa un monto para ver la proyección del abono.</p>
+                )}
+                {abonoPreview.exceedsBalance && (
+                  <p role="status" className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+                    El monto supera el saldo pendiente. Se aplicarán como máximo {money(abonoPreview.currentBalance)}.
+                  </p>
+                )}
+                {abonoPreview.partial && (
+                  <p className="mt-2 text-[11px] text-slate-400">
+                    La cuota #{abonoPreview.partial.number} quedará con saldo{' '}
+                    <span className="font-semibold text-amber-300">{money(abonoPreview.partial.remaining)}</span>.
+                  </p>
+                )}
+                {abonoPreview.rows.length > 0 && (
+                  <ul className="mt-3 max-h-48 space-y-1 overflow-auto border-t border-slate-800 pt-2">
+                    {abonoPreview.rows.map((row) => (
+                      <li key={row.number} className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                        <span>
+                          Cuota #{row.number}
+                          {row.dueDate ? ` · ${row.dueDate}` : ''}
+                        </span>
+                        <span className="tabular-nums">
+                          <span className="text-slate-400">{money(row.expected)}</span>
+                          <span className="mx-1 text-slate-400">→</span>
+                          <span className={`font-semibold ${
+                            row.status === 'pagada'
+                              ? 'text-emerald-300'
+                              : row.status === 'parcial'
+                                ? 'text-amber-300'
+                                : 'text-slate-300'
+                          }`}>
+                            {row.applied > 0 ? money(row.applied) : '—'}
+                          </span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                </>
               ) : (
                 <>
                 <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs text-slate-400">
@@ -642,7 +738,7 @@ export default function PagoPage() {
           </section>
         )}
 
-        <footer className="text-center text-[11px] leading-relaxed text-slate-500">
+        <footer className="text-center text-[11px] leading-relaxed text-slate-400">
           El pago se registra cuando un administrador verifica tu reporte.
         </footer>
       </div>

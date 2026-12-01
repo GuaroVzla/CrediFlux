@@ -7,7 +7,7 @@ export {
   canAccessRecord,
   scopeRecords,
 } from '@/shared/lib/db.js';
-export { getStateForRequest, saveStateForRequest } from '@/server/persistence/supabase-store';
+export { getStateForRequest, getPartialStateForRequest, saveStateForRequest } from '@/server/persistence/supabase-store';
 export {
   buildLeadsBody,
   buildClientsBody,

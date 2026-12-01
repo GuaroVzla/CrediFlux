@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { randomUUID } from 'crypto';
-import { getStateForRequest, saveStateForRequest, persistenceInfo } from '@/server/persistence/supabase-store';
+import { getStateForRequest, getPartialStateForRequest, saveStateForRequest, persistenceInfo } from '@/server/persistence/supabase-store';
 import { syncAdminStateToNormalized, logAudit, ensureAdminConfigSeed, hasDatabase, enrichReceiptPattern } from '@/server/admin/config.js';
 import { saveUpload, deleteUpload, resolveUploadUrl, resolveUploadUrls } from '@/server/services/uploads.js';
 import { checkWritePermission, getRequestUser } from '@/shared/lib/db.js';
@@ -49,7 +49,7 @@ function parseBoolean(value, fallback = true) {
 
 export async function GET(request) {
   try {
-    const db = await getStateForRequest(request);
+    const db = await getPartialStateForRequest(request, ['receiptPatterns']);
     const perm = checkWritePermission(request, db);
     if (!perm.allowed) {
       return NextResponse.json({ success: false, error: perm.error, licenseExpired: true }, { status: 403 });

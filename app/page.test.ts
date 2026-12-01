@@ -6,10 +6,12 @@ const pagePath = fileURLToPath(new URL('./page.jsx', import.meta.url))
 const loanEditModalPath = fileURLToPath(new URL('../components/loans/LoanEditModal.tsx', import.meta.url))
 const loanCreateModalPath = fileURLToPath(new URL('../components/loans/LoanCreateModal.tsx', import.meta.url))
 const paginationHookPath = fileURLToPath(new URL('../hooks/usePaginationController.js', import.meta.url))
+const dashboardMetricsPath = fileURLToPath(new URL('../modules/dashboard/metrics.ts', import.meta.url))
 let source = ''
 let loanEditModalSource = ''
 let loanCreateModalSource = ''
 let paginationSource = ''
+let dashboardMetricsSource = ''
 
 describe('M-009: page.jsx — invariantes de paginación y sesión', () => {
   beforeAll(() => {
@@ -17,6 +19,7 @@ describe('M-009: page.jsx — invariantes de paginación y sesión', () => {
     loanEditModalSource = fs.readFileSync(loanEditModalPath, 'utf8')
     loanCreateModalSource = fs.readFileSync(loanCreateModalPath, 'utf8')
     paginationSource = fs.readFileSync(paginationHookPath, 'utf8')
+    dashboardMetricsSource = fs.readFileSync(dashboardMetricsPath, 'utf8')
   })
 
   it('numera las filas usando el desplazamiento real de la paginación de financiamientos', () => {
@@ -138,6 +141,33 @@ describe('M-009: page.jsx — invariantes de paginación y sesión', () => {
     expect(source).toContain("body: JSON.stringify({ id: lead.id, decision, dni: lead.dni })")
   })
 
+  it('ordena Cobros vencidos y solicitudes antes de Capital operativo', () => {
+    const cobros = source.indexOf('{/* Bloque: Cobros vencidos, solicitudes y accesos rápidos */}')
+    const capital = source.indexOf('{/* Bloque: Capital operativo */}')
+    expect(cobros).toBeGreaterThan(-1)
+    expect(capital).toBeGreaterThan(cobros)
+  })
+
+  it('muestra el monto real abonado por cuota y conserva el esperado', () => {
+    expect(source).toContain("import { buildInstallmentLedger } from '@/modules/payments/installment-ledger'")
+    expect(source).toContain('const installmentLedger = buildInstallmentLedger(')
+    expect(source).toContain('const realPaid = Number((ledgerEntry?.paid || 0).toFixed(2))')
+    expect(source).toContain('Pagado (parcial)')
+    expect(source).toContain('Sin abonos')
+    expect(source).toContain('>Esperado<')
+    expect(source).toContain('fmtUsd(realPaid)')
+    expect(source).toContain('Saldo pendiente:')
+  })
+
+  it('sincroniza en vivo los reportes de pago creados desde /pago', () => {
+    // El formulario público avisa a las pestañas abiertas del dashboard.
+    expect(source).toContain("new window.BroadcastChannel('crediflux-payment-reports')")
+    expect(source).toContain("type === 'payment-report-created'")
+    expect(source).toContain('refreshPaymentReports()')
+    // Respaldo para reportes enviados desde otro dispositivo.
+    expect(source).toMatch(/fetch\('\/api\/payment-reports', \{\s*cache: 'no-store',/)
+  })
+
   it('aplica las máscaras de cédula y teléfono en el registro de clientes', () => {
     expect(source).toContain("import { formatDni, formatPhone } from '@/shared/lib/contact-masks.js'")
     expect(source).toContain('defaultValue={formatDni(clientModal.data?.dni || \'\')}')
@@ -149,30 +179,34 @@ describe('M-009: page.jsx — invariantes de paginación y sesión', () => {
   })
 
   it('calcula el capital operativo como caja disponible sin reemplazar el patrimonio', () => {
-    expect(source).toContain("import { computeOperatingCapital } from '@/modules/capital/operating-capital'")
-    expect(source).toContain('const desembolsosPrestamosUsd = (loans || [])')
-    expect(source).toContain('const recuperacionesCapitalUsd = (payments || [])')
-    expect(source).toContain('const inventarioUsd = (products || [])')
-    expect(source).toContain('const comprasEcomAcumuladasUsd = (ecommerceData.transactions || [])')
-    expect(source).toContain('const ventasEcomAcumuladasUsd = (ecommerceData.transactions || [])')
-    expect(source).toContain('const gananciaEcomAcumuladaUsd = ventasEcomAcumuladasUsd - comprasEcomAcumuladasUsd')
-    expect(source).toContain('const operatingCapital = computeOperatingCapital({')
-    expect(source).toContain('netCapital: capitalSummary.netCapital,')
-    expect(source).toContain('disbursedLoans: desembolsosPrestamosUsd,')
-    expect(source).toContain('recoveredPrincipal: recuperacionesCapitalUsd,')
-    expect(source).toContain('inventoryCost: inventarioUsd,')
-    expect(source).toContain('ecommerceNetProfit: gananciaEcomAcumuladaUsd,')
+    // Los cálculos se extrajeron a una función pura memoizada.
+    expect(source).toContain("import { computeDashboardMetrics } from '@/modules/dashboard/metrics'")
+    expect(source).toContain('const dashboardMetrics = useMemo(() => computeDashboardMetrics({')
+    expect(source).toContain('} = dashboardMetrics;')
+
+    expect(dashboardMetricsSource).toContain("import { computeOperatingCapital } from '@/modules/capital/operating-capital'")
+    expect(dashboardMetricsSource).toContain('const desembolsosPrestamosUsd = loans')
+    expect(dashboardMetricsSource).toContain('const recuperacionesCapitalUsd = payments')
+    expect(dashboardMetricsSource).toContain('const inventarioUsd = products')
+    expect(dashboardMetricsSource).toContain('const comprasEcomAcumuladasUsd = ecommerceTransactions')
+    expect(dashboardMetricsSource).toContain('const ventasEcomAcumuladasUsd = ecommerceTransactions')
+    expect(dashboardMetricsSource).toContain('const gananciaEcomAcumuladaUsd = ventasEcomAcumuladasUsd - comprasEcomAcumuladasUsd')
+    expect(dashboardMetricsSource).toContain('const operatingCapital = computeOperatingCapital({')
+    expect(dashboardMetricsSource).toContain('netCapital,')
+    expect(dashboardMetricsSource).toContain('disbursedLoans: desembolsosPrestamosUsd,')
+    expect(dashboardMetricsSource).toContain('recoveredPrincipal: recuperacionesCapitalUsd,')
+    expect(dashboardMetricsSource).toContain('inventoryCost: inventarioUsd,')
+    expect(dashboardMetricsSource).toContain('ecommerceNetProfit: gananciaEcomAcumuladaUsd,')
 
     expect(source).toContain('Capital operativo disponible')
     expect(source).toContain('fmtUsd(operatingCapital.available)')
-    expect(source).toContain('El helper se encarga de tomar sólo la parte negativa (pérdidas).')
     expect(source).toContain('Patrimonio − préstamos − inventario · e-commerce solo si hay pérdida')
     expect(source).toContain('E-commerce {fmtUsd(operatingCapital.ecommerceNetProfit)}')
     expect(source).not.toContain('Ganancia e-commerce')
     expect(source).toContain('Préstamos {fmtUsd(operatingCapital.capitalInLoans)}')
 
     // El capital invertido neto se conserva para ROI y para el tope de retiros.
-    expect(source).toContain('const roiGlobal = capitalSummary.netCapital > 0')
+    expect(dashboardMetricsSource).toContain('const roiGlobal = netCapital > 0')
     expect(source).toContain('Máximo retirable: <strong>{fmtUsd(capitalSummary.netCapital)}</strong>')
   })
 

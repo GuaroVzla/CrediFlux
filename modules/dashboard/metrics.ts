@@ -1,0 +1,264 @@
+/**
+ * Métricas derivadas del Dashboard General.
+ *
+ * Es una función pura para poder memoizarla por identidad de los arrays de
+ * origen: escribir en un modal ya no recalcula los agregados de todo el
+ * histórico. Reproduce exactamente los cálculos que antes vivían dentro del
+ * render de `app/page.jsx`.
+ */
+import {
+  loanFinancedUsd,
+  paymentRealizedProfitUsd,
+  paymentRecoveredCapitalUsd,
+} from '@/modules/payments/profit';
+import { computeOperatingCapital } from '@/modules/capital/operating-capital';
+
+export const DASHBOARD_MONTHS = [
+  { v: '01', l: 'Enero' }, { v: '02', l: 'Febrero' }, { v: '03', l: 'Marzo' }, { v: '04', l: 'Abril' },
+  { v: '05', l: 'Mayo' }, { v: '06', l: 'Junio' }, { v: '07', l: 'Julio' }, { v: '08', l: 'Agosto' },
+  { v: '09', l: 'Septiembre' }, { v: '10', l: 'Octubre' }, { v: '11', l: 'Noviembre' }, { v: '12', l: 'Diciembre' },
+];
+
+const MONTH_LABELS = [
+  { num: 1, name: 'Enero' }, { num: 2, name: 'Febrero' }, { num: 3, name: 'Marzo' },
+  { num: 4, name: 'Abril' }, { num: 5, name: 'Mayo' }, { num: 6, name: 'Junio' },
+  { num: 7, name: 'Julio' }, { num: 8, name: 'Agosto' }, { num: 9, name: 'Septiembre' },
+  { num: 10, name: 'Octubre' }, { num: 11, name: 'Noviembre' }, { num: 12, name: 'Diciembre' },
+];
+
+export interface DashboardMetricsInput {
+  loans?: any[] | null;
+  payments?: any[] | null;
+  products?: any[] | null;
+  ecommerceTransactions?: any[] | null;
+  capitalMovements?: any[] | null;
+  netCapital?: number | null;
+  bcvRate?: number | null;
+  dashPeriodMode?: string | null;
+  dashMonth?: string | null;
+  dashYear?: string | null;
+  dashDateFrom?: string | null;
+  dashDateTo?: string | null;
+  now?: Date;
+}
+
+export function computeDashboardMetrics(input: DashboardMetricsInput) {
+  const loans = input.loans || [];
+  const payments = input.payments || [];
+  const products = input.products || [];
+  const ecommerceTransactions = input.ecommerceTransactions || [];
+  const capitalMovements = input.capitalMovements || [];
+  const netCapital = Number(input.netCapital) || 0;
+  const bcvRate = Number(input.bcvRate) || 0;
+  const dashPeriodMode = input.dashPeriodMode || 'month';
+  const dashMonth = input.dashMonth || '';
+  const dashYear = input.dashYear || '';
+  const dashDateFrom = input.dashDateFrom || '';
+  const dashDateTo = input.dashDateTo || '';
+  const now = input.now || new Date();
+
+  const toBs = (usd: any) => (Number(usd) || 0) * bcvRate;
+
+  const currentMonthKey = now.toISOString().slice(0, 7);
+  const currentYearStr = String(now.getFullYear());
+  const currentYearNum = now.getFullYear();
+
+  const inDashPeriod = (dateLike: any) => {
+    if (!dateLike) return false;
+    const dStr = String(dateLike).slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}/.test(dStr)) return false;
+    if (dashPeriodMode === 'month') return dStr.startsWith(dashMonth || currentMonthKey);
+    if (dashPeriodMode === 'year') return dStr.startsWith(dashYear || currentYearStr);
+    if (dashPeriodMode === 'range') {
+      if (dashDateFrom && dStr < dashDateFrom) return false;
+      if (dashDateTo && dStr > dashDateTo) return false;
+      return Boolean(dashDateFrom || dashDateTo);
+    }
+    return true;
+  };
+
+  const dashPeriodLabel = (() => {
+    if (dashPeriodMode === 'month') {
+      const [y, m] = (dashMonth || currentMonthKey).split('-');
+      const names = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+      return `${names[(Number(m) || 1) - 1] || dashMonth} ${y}`;
+    }
+    if (dashPeriodMode === 'year') return `Año ${dashYear || currentYearStr}`;
+    if (dashPeriodMode === 'range') {
+      if (dashDateFrom && dashDateTo) return `Desde ${dashDateFrom} hasta ${dashDateTo}`;
+      if (dashDateFrom) return `Desde ${dashDateFrom}`;
+      if (dashDateTo) return `Hasta ${dashDateTo}`;
+      return 'Rango personalizado';
+    }
+    return 'Período';
+  })();
+
+  const filteredPayments = payments.filter((p: any) => inDashPeriod(p.date || p.createdAt));
+  const filteredEcomTxs = ecommerceTransactions.filter((t: any) => inDashPeriod(t.date || t.createdAt));
+  const filteredLoansMoney = loans.filter(
+    (l: any) => l && l.type === 'dinero' && inDashPeriod(l.createdAt || l.startDate),
+  );
+
+  const monthsOfYear = DASHBOARD_MONTHS;
+  const selectedMonthNum = (dashMonth || currentMonthKey).split('-')[1] || '01';
+  const selectedMonthYear = (dashMonth || currentMonthKey).split('-')[0] || currentYearStr;
+
+  // --- Salidas / Egresos operativos ---
+  const egresoInventarioUsd = products.reduce(
+    (sum: number, p: any) => sum + (Number(p.costPrice) || 0) * (Number(p.stock) || 0),
+    0,
+  );
+  const egresoComprasEcomUsd = filteredEcomTxs
+    .filter((t: any) => t.type === 'compra')
+    .reduce((sum: number, t: any) => sum + (Number(t.amountUSD) || 0), 0);
+  const egresoComprasEcomBs = filteredEcomTxs
+    .filter((t: any) => t.type === 'compra')
+    .reduce((sum: number, t: any) => sum + (Number(t.amountBs) || (bcvRate ? (Number(t.amountUSD) || 0) * bcvRate : 0)), 0);
+  const egresos = [
+    { label: 'Compras de inventario (operativas)', usd: egresoInventarioUsd, bs: toBs(egresoInventarioUsd), note: 'Stock actual' },
+    { label: 'Compras operativas de e-commerce', usd: egresoComprasEcomUsd, bs: egresoComprasEcomBs, note: 'Período' },
+  ];
+  const totalEgresosUsd = egresos.reduce((s: number, i: any) => s + i.usd, 0);
+  const totalEgresosBs = egresos.reduce((s: number, i: any) => s + i.bs, 0);
+
+  // --- Colocaciones ---
+  const colocacionCapitalEcomUsd = netCapital;
+  const colocacionPrestamosUsd = filteredLoansMoney.reduce(
+    (sum: number, l: any) => sum + loanFinancedUsd(l),
+    0,
+  );
+
+  // --- Entradas / Ingresos (Bs) ---
+  const ingresoPagosFinBs = filteredPayments.reduce((sum: number, p: any) => {
+    const usd = Number(p.amount) || 0;
+    const rate = Number(p.bcvRate) || bcvRate;
+    const bs = p.amountBs != null ? Number(p.amountBs) : (rate > 0 ? usd * rate : 0);
+    return sum + (Number.isFinite(bs) ? bs : 0);
+  }, 0);
+  const ingresoVentasEcomBs = filteredEcomTxs
+    .filter((t: any) => t.type === 'venta')
+    .reduce((sum: number, t: any) => sum + (Number(t.amountBs) || (bcvRate ? (Number(t.amountUSD) || 0) * bcvRate : 0)), 0);
+  const totalEntradasBs = ingresoPagosFinBs + ingresoVentasEcomBs;
+  const ingresoPagosFinUsd = filteredPayments.reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
+
+  // --- Ganancias netas ---
+  const loansById = loans.reduce((acc: Record<string, any>, l: any) => { acc[l.id] = l; return acc; }, {});
+  const recoveredCapitalByLoan: Record<string, number> = {};
+  filteredPayments.forEach((p: any) => {
+    const loan = loansById[p.loanId];
+    if (!loan || loan.type !== 'dinero') return;
+    const disbursed = loanFinancedUsd(loan);
+    if (disbursed <= 0) return;
+    const capitalPart = paymentRecoveredCapitalUsd(loan, p);
+    if (capitalPart <= 0) return;
+    const previous = recoveredCapitalByLoan[loan.id] || 0;
+    recoveredCapitalByLoan[loan.id] = Math.min(disbursed, previous + capitalPart);
+  });
+  const capitalPrestamosRecuperadoUsd = Object.values(recoveredCapitalByLoan)
+    .reduce((sum, value) => sum + value, 0);
+
+  const gananciaFinUsd = filteredPayments.reduce(
+    (sum: number, p: any) => sum + paymentRealizedProfitUsd(loansById[p.loanId], p),
+    0,
+  );
+  const gananciaFinBs = toBs(gananciaFinUsd);
+  const ecomVentasUsdPeriodo = filteredEcomTxs.filter((t: any) => t.type === 'venta').reduce((s: number, t: any) => s + (Number(t.amountUSD) || 0), 0);
+  const ecomVentasBsPeriodo = filteredEcomTxs.filter((t: any) => t.type === 'venta').reduce((s: number, t: any) => s + (Number(t.amountBs) || 0), 0);
+  const gananciaEcomUsd = ecomVentasUsdPeriodo - egresoComprasEcomUsd;
+  const gananciaEcomBs = ecomVentasBsPeriodo - egresoComprasEcomBs;
+  const totalGananciasUsd = gananciaFinUsd + gananciaEcomUsd;
+  const totalGananciasBs = gananciaFinBs + gananciaEcomBs;
+
+  // --- KPIs principales ---
+  const entradasPeriodoUsd = ingresoPagosFinUsd + ecomVentasUsdPeriodo;
+  const flujoNetoUsd = entradasPeriodoUsd - capitalPrestamosRecuperadoUsd - totalEgresosUsd;
+  const roiGlobal = netCapital > 0 ? (totalGananciasUsd / netCapital) * 100 : 0;
+  const activeLoansKpi = loans.filter(
+    (l: any) => l && !l.archived && l.status !== 'completado' && l.status !== 'archivado',
+  );
+  const carteraActivaUsd = activeLoansKpi.reduce(
+    (sum: number, l: any) => sum + (Number(l.stats?.pendingAmount) || 0),
+    0,
+  );
+
+  // --- Capital operativo ---
+  const desembolsosPrestamosUsd = loans
+    .filter((l: any) => l && l.type === 'dinero')
+    .reduce((sum: number, l: any) => sum + Math.max(0, loanFinancedUsd(l)), 0);
+  const recuperacionesCapitalUsd = payments
+    .reduce((sum: number, p: any) => sum + Math.max(0, paymentRecoveredCapitalUsd(loansById[p.loanId], p)), 0);
+  const inventarioUsd = products
+    .reduce((sum: number, p: any) => sum + Math.max(0, Number(p.costPrice) || 0) * Math.max(0, Number(p.stock) || 0), 0);
+  const comprasEcomAcumuladasUsd = ecommerceTransactions
+    .filter((t: any) => t?.type === 'compra')
+    .reduce((sum: number, t: any) => sum + Math.max(0, Number(t.amountUSD) || 0), 0);
+  const ventasEcomAcumuladasUsd = ecommerceTransactions
+    .filter((t: any) => t?.type === 'venta')
+    .reduce((sum: number, t: any) => sum + Math.max(0, Number(t.amountUSD) || 0), 0);
+  const gananciaEcomAcumuladaUsd = ventasEcomAcumuladasUsd - comprasEcomAcumuladasUsd;
+  const operatingCapital = computeOperatingCapital({
+    netCapital,
+    disbursedLoans: desembolsosPrestamosUsd,
+    recoveredPrincipal: recuperacionesCapitalUsd,
+    inventoryCost: inventarioUsd,
+    ecommerceNetProfit: gananciaEcomAcumuladaUsd,
+  });
+
+  const recentCapitalMovements = capitalMovements.slice(0, 6);
+  const monthNameFor = (dateLike: any) => {
+    const d = new Date(dateLike || 0);
+    if (Number.isNaN(d.getTime())) return '—';
+    return `${MONTH_LABELS[d.getMonth()]?.name || ''} ${d.getFullYear()}`.trim();
+  };
+
+  return {
+    bcvRate,
+    toBs,
+    currentMonthKey,
+    currentYearStr,
+    currentYearNum,
+    dashPeriodLabel,
+    filteredPayments,
+    filteredEcomTxs,
+    filteredLoansMoney,
+    monthsOfYear,
+    selectedMonthNum,
+    selectedMonthYear,
+    egresoInventarioUsd,
+    egresoComprasEcomUsd,
+    egresoComprasEcomBs,
+    egresos,
+    totalEgresosUsd,
+    totalEgresosBs,
+    colocacionCapitalEcomUsd,
+    colocacionPrestamosUsd,
+    ingresoPagosFinBs,
+    ingresoVentasEcomBs,
+    totalEntradasBs,
+    ingresoPagosFinUsd,
+    loansById,
+    capitalPrestamosRecuperadoUsd,
+    gananciaFinUsd,
+    gananciaFinBs,
+    ecomVentasUsdPeriodo,
+    ecomVentasBsPeriodo,
+    gananciaEcomUsd,
+    gananciaEcomBs,
+    totalGananciasUsd,
+    totalGananciasBs,
+    entradasPeriodoUsd,
+    flujoNetoUsd,
+    roiGlobal,
+    activeLoansKpi,
+    carteraActivaUsd,
+    desembolsosPrestamosUsd,
+    recuperacionesCapitalUsd,
+    inventarioUsd,
+    comprasEcomAcumuladasUsd,
+    ventasEcomAcumuladasUsd,
+    gananciaEcomAcumuladaUsd,
+    operatingCapital,
+    recentCapitalMovements,
+    monthNameFor,
+  };
+}

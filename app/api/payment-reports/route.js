@@ -3,6 +3,7 @@ import {
   canAccessRecord,
   checkWritePermission,
   getRequestUser,
+  getPaymentReportsForRequest,
   getStateForRequest,
   normalizeDashboardState,
 } from '@/modules/payments/service';
@@ -16,7 +17,9 @@ export const dynamic = 'force-dynamic';
 /** Bandeja administrativa de reportes de pago (admin dueño del enlace). */
 export async function GET(request) {
   try {
-    const db = await getStateForRequest(request);
+    // Sondeo frecuente: se lee sólo la bandeja de reportes, no las 16 tablas
+    // del estado completo (el PATCH sí necesita loans/payments).
+    const db = await getPaymentReportsForRequest(request);
     normalizeDashboardState(db);
     const user = getRequestUser(request, db);
     if (!user) {

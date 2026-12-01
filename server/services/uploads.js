@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { createClient } from '@supabase/supabase-js';
 import { put, del } from '@vercel/blob';
+import { createSignedUrlCache } from './signed-url-cache';
 
 /**
  * Abstracción de almacenamiento de archivos.
@@ -21,6 +22,11 @@ import { put, del } from '@vercel/blob';
 
 const SUPABASE_BUCKET = process.env.SUPABASE_RECEIPTS_BUCKET || 'receipts';
 const DEFAULT_SIGNED_URL_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 días
+// Se cachea una hora menos que la validez real para no entregar un token vencido.
+const signedUrlCache = createSignedUrlCache({
+  ttlMs: Math.max(0, DEFAULT_SIGNED_URL_TTL_SECONDS * 1000 - 60 * 60 * 1000),
+  maxEntries: 2000,
+});
 
 let _supabaseStorageClient = null;
 
@@ -132,12 +138,20 @@ export async function resolveUploadUrl(reference, expiresIn = DEFAULT_SIGNED_URL
   const supabase = getSupabaseStorageClient();
   if (!supabase) return reference;
 
+  const cacheKey = `${expiresIn}:${reference}`;
+  const cached = signedUrlCache.get(cacheKey);
+  if (cached) return cached;
+
   try {
     const { data, error } = await supabase.storage
       .from(parsed.bucket)
       .createSignedUrl(parsed.path, expiresIn);
     if (error) throw error;
-    return data?.signedUrl || reference;
+    if (data?.signedUrl) {
+      signedUrlCache.set(cacheKey, data.signedUrl);
+      return data.signedUrl;
+    }
+    return reference;
   } catch (error) {
     console.warn('No se pudo generar la URL firmada del comprobante:', error?.message || error);
     return reference;
@@ -155,12 +169,18 @@ export async function resolveUploadUrls(values, expiresIn = DEFAULT_SIGNED_URL_T
   const supabase = getSupabaseStorageClient();
   if (!supabase) return result;
 
-  const groups = new Map(); // bucket -> [{ index, path }]
+  const groups = new Map(); // bucket -> [{ index, path, key }]
   list.forEach((value, index) => {
     const parsed = parseSupabaseReference(value);
     if (!parsed) return;
+    const cacheKey = `${expiresIn}:${value}`;
+    const cached = signedUrlCache.get(cacheKey);
+    if (cached) {
+      result[index] = cached;
+      return;
+    }
     if (!groups.has(parsed.bucket)) groups.set(parsed.bucket, []);
-    groups.get(parsed.bucket).push({ index, path: parsed.path });
+    groups.get(parsed.bucket).push({ index, path: parsed.path, key: cacheKey });
   });
 
   await Promise.all(
@@ -172,7 +192,10 @@ export async function resolveUploadUrls(values, expiresIn = DEFAULT_SIGNED_URL_T
         if (error) throw error;
         items.forEach((item, i) => {
           const signedUrl = data?.[i]?.signedUrl;
-          if (signedUrl) result[item.index] = signedUrl;
+          if (signedUrl) {
+            result[item.index] = signedUrl;
+            signedUrlCache.set(item.key, signedUrl);
+          }
         });
       } catch (error) {
         console.warn('No se pudieron generar las URLs firmadas de comprobantes:', error?.message || error);

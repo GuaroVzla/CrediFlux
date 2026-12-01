@@ -287,6 +287,74 @@ export async function getStateForRequest(request: Request): Promise<AnyRecord> {
 }
 
 /**
+ * Estado parcial para endpoints de un solo módulo.
+ *
+ * `only` lista las claves de estado que el builder realmente consume
+ * (`clients`, `loans`, `installments`, `settings`, ...). Las claves no
+ * incluidas se devuelven como arrays vacíos, de modo que los builders y sus
+ * contratos de respuesta no cambian. En modo legado se devuelve el estado
+ * completo para no alterar dev/test.
+ */
+export async function getPartialStateForRequest(
+  request: Request,
+  only: readonly string[],
+): Promise<AnyRecord> {
+  if (!isSupabaseConfigured()) {
+    const state = await legacyGetAppState();
+    state.__currentUser = getRequestUser(request, state);
+    return state;
+  }
+
+  const auth = await resolveRequestAuth(request);
+  if (!auth.userId || !auth.supabase) {
+    const state = emptyState();
+    state.__currentUser = null;
+    return state;
+  }
+
+  const state = await getScopedState(auth, new Set(only));
+  state.__currentUser = profileToLegacyUser(auth.profile);
+  return state;
+}
+
+/**
+ * Lectura acotada para la bandeja de reportes de pago.
+ *
+ * El dashboard sondea esta bandeja cada 20 s; leer el estado completo (16
+ * tablas + configuración OCR) sólo para mostrar los reportes multiplica el
+ * trabajo de base de datos. Esta variante conserva el mismo shape que consume
+ * `buildPaymentReportsBody` y cae al estado legado cuando Supabase no está
+ * configurado.
+ */
+export async function getPaymentReportsForRequest(request: Request): Promise<AnyRecord> {
+  if (!isSupabaseConfigured()) {
+    const state = await legacyGetAppState();
+    state.__currentUser = getRequestUser(request, state);
+    return {
+      paymentReports: Array.isArray(state.paymentReports) ? state.paymentReports : [],
+      __currentUser: state.__currentUser,
+    };
+  }
+
+  const auth = await resolveRequestAuth(request);
+  if (!auth.userId || !auth.supabase) {
+    return { paymentReports: [], __currentUser: null };
+  }
+
+  const { data, error } = await (auth.supabase as any)
+    .from('payment_reports')
+    .select(SCOPED_COLUMNS.payment_reports)
+    .eq('user_id', auth.userId)
+    .order('created_at', { ascending: false });
+  badRequest(error, 'No se pudieron leer los reportes de pago');
+
+  return {
+    paymentReports: (data || []).map(mapPaymentReport),
+    __currentUser: profileToLegacyUser(auth.profile),
+  };
+}
+
+/**
  * Estado completo de otro usuario para acciones administrativas controladas.
  * Usa service_role (OMITE RLS) y nunca el scope del usuario solicitante, de modo
  * que una limpieza por admin no lea ni escriba los datos del administrador.
@@ -308,40 +376,51 @@ export async function getStateForTargetUser(targetUserId: string): Promise<AnyRe
   return state;
 }
 
-async function getScopedState(auth: RequestAuth): Promise<AnyRecord> {
+async function getScopedState(auth: RequestAuth, only?: ReadonlySet<string>): Promise<AnyRecord> {
   const supabase = auth.supabase!;
   const userId = auth.userId!;
+  // `only` permite que los endpoints de un solo módulo lean únicamente sus
+  // tablas. Sin argumento se mantiene el estado completo (dashboard/escrituras).
+  const want = (table: string) => !only || only.has(table);
+  const emptyRows = Promise.resolve([] as any[]);
+  const emptyResult = Promise.resolve({ data: [] as any[], error: null });
 
   const [profileResult, settingsResult, trustResult, leads, paymentReports, clients, products, loans, installments, payments, ecommerce, blacklist, patterns, rates, p2p, capital] =
     await Promise.all([
-      supabase.from('profiles')
-        .select('id, username, full_name, company_name, email, address, phone, role, is_active, license_key, license_status, license_assigned_at, license_expires_at, license_duration_months, monthly_capitals, created_at, updated_at')
-        .order('created_at', { ascending: true }),
-      supabase.from('user_settings')
-        .select('data, company_name, currency, timezone, ecommerce_capital, ai_provider, ai_auto_assign_enabled, ai_routing_rules, ocr_confidence_min, ocr_api_keys, provider_config, system_license_key')
-        .eq('user_id', userId).maybeSingle(),
-      supabase.from('trust_level_configs')
-        .select('tier, label, description, sort_order')
-        .eq('user_id', userId).order('sort_order', { ascending: true }),
-      readAll<any>(supabase, 'lead_requests', userId, { column: 'created_at', ascending: false }),
-      readAll<any>(supabase, 'payment_reports', userId, { column: 'created_at', ascending: false }),
-      readAll<any>(supabase, 'clients', userId, { column: 'created_at', ascending: false }),
-      readAll<any>(supabase, 'products', userId, { column: 'created_at', ascending: false }),
-      readAll<any>(supabase, 'loans', userId, { column: 'created_at', ascending: false }),
-      readAll<any>(supabase, 'loan_installments', userId, { column: 'installment_number', ascending: true }),
-      readAll<any>(supabase, 'payments', userId, { column: 'payment_date', ascending: false }),
-      readAll<any>(supabase, 'ecommerce_transactions', userId, { column: 'transaction_date', ascending: true }),
-      readAll<any>(supabase, 'blacklist_entries', userId, { column: 'created_at', ascending: false }),
-      readAll<any>(supabase, 'receipt_patterns', userId, { column: 'created_at', ascending: false }),
-      readAll<any>(supabase, 'exchange_rates', userId, { column: 'fetched_at', ascending: false }),
-      readAll<any>(supabase, 'p2p_transactions', userId, { column: 'occurred_at', ascending: false }),
-      readAll<any>(supabase, 'capital_movements', userId, { column: 'created_at', ascending: false }),
+      want('users')
+        ? supabase.from('profiles')
+          .select('id, username, full_name, company_name, email, address, phone, role, is_active, license_key, license_status, license_assigned_at, license_expires_at, license_duration_months, monthly_capitals, created_at, updated_at')
+          .order('created_at', { ascending: true })
+        : emptyResult,
+      want('settings')
+        ? supabase.from('user_settings')
+          .select('data, company_name, currency, timezone, ecommerce_capital, ai_provider, ai_auto_assign_enabled, ai_routing_rules, ocr_confidence_min, ocr_api_keys, provider_config, system_license_key')
+          .eq('user_id', userId).maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+      want('settings')
+        ? supabase.from('trust_level_configs')
+          .select('tier, label, description, sort_order')
+          .eq('user_id', userId).order('sort_order', { ascending: true })
+        : emptyResult,
+      want('leads') ? readAll<any>(supabase, 'lead_requests', userId, { column: 'created_at', ascending: false }) : emptyRows,
+      want('paymentReports') ? readAll<any>(supabase, 'payment_reports', userId, { column: 'created_at', ascending: false }) : emptyRows,
+      want('clients') ? readAll<any>(supabase, 'clients', userId, { column: 'created_at', ascending: false }) : emptyRows,
+      want('products') ? readAll<any>(supabase, 'products', userId, { column: 'created_at', ascending: false }) : emptyRows,
+      want('loans') ? readAll<any>(supabase, 'loans', userId, { column: 'created_at', ascending: false }) : emptyRows,
+      want('installments') ? readAll<any>(supabase, 'loan_installments', userId, { column: 'installment_number', ascending: true }) : emptyRows,
+      want('payments') ? readAll<any>(supabase, 'payments', userId, { column: 'payment_date', ascending: false }) : emptyRows,
+      want('ecommerce') ? readAll<any>(supabase, 'ecommerce_transactions', userId, { column: 'transaction_date', ascending: true }) : emptyRows,
+      want('blacklist') ? readAll<any>(supabase, 'blacklist_entries', userId, { column: 'created_at', ascending: false }) : emptyRows,
+      want('receiptPatterns') ? readAll<any>(supabase, 'receipt_patterns', userId, { column: 'created_at', ascending: false }) : emptyRows,
+      want('exchangeRates') ? readAll<any>(supabase, 'exchange_rates', userId, { column: 'fetched_at', ascending: false }) : emptyRows,
+      want('p2pTransactions') ? readAll<any>(supabase, 'p2p_transactions', userId, { column: 'occurred_at', ascending: false }) : emptyRows,
+      want('capitalMovements') ? readAll<any>(supabase, 'capital_movements', userId, { column: 'created_at', ascending: false }) : emptyRows,
     ]);
 
   badRequest(profileResult.error, 'No se pudieron leer los perfiles');
   const profiles = (profileResult.data || []) as ProfileRow[];
 
-  if (!settingsResult.data) {
+  if (want('settings') && !settingsResult.data) {
     // Autocuración: el trigger debería haberlo creado.
     const admin = getSupabaseAdminClientOrNull();
     if (admin) await admin.from('user_settings').upsert({ user_id: userId }, { onConflict: 'user_id' });
@@ -381,7 +460,7 @@ async function getScopedState(auth: RequestAuth): Promise<AnyRecord> {
     capitalMovements: capital.map(mapCapitalMovement),
   };
 
-  if (isSupabaseConfigured()) {
+  if (isSupabaseConfigured() && want('settings')) {
     // La configuración OCR se sirve siempre desde la tabla global. Se eliminan
     // credenciales del estado por usuario para que ningún builder pueda
     // reenviarlas accidentalmente al cliente.

@@ -3,7 +3,7 @@ import { revalidatePath } from 'next/cache';
 import { checkWritePermission, MONTH_NAMES } from '@/shared/lib/db.js';
 import { normalizeTrustConfig } from '@/modules/trust/service.js';
 import { createTestReceiptPngBuffer, runTesseractRecognition } from '@/server/services/ocr.js';
-import { getStateForRequest, saveStateForRequest, saveStateForRequestWithResult, persistenceInfo } from '@/server/persistence/supabase-store';
+import { getStateForRequest, getPartialStateForRequest, saveStateForRequest, saveStateForRequestWithResult, persistenceInfo } from '@/server/persistence/supabase-store';
 import {
   syncAdminStateToNormalized,
   logAudit,
@@ -139,7 +139,8 @@ async function testProviderConnection(provider: string, apiKey: string | undefin
 
 export async function GET(request: Request) {
   try {
-    const db = await getStateForRequest(request);
+    // buildSettingsBody consume settings/trust, usuarios (admin) y patrones OCR.
+    const db = await getPartialStateForRequest(request, ['settings', 'users', 'receiptPatterns']);
     normalizeDashboardState(db);
     // Autocuración de un aiProvider inválido (efecto colateral del GET legado).
     await prepareSettings(db, request);

@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import path from 'path';
 import {
   checkWritePermission, getRequestUser, canAccessRecord, parseReceiptWithAI,
-  getStateForRequest, saveStateForRequest, persistenceInfo,
+  getStateForRequest, getPartialStateForRequest, saveStateForRequest, persistenceInfo,
   buildEcommerceBody, normalizeDashboardState, saveUpload, resolveUploadUrl, resolveUploadUrls,
 } from '@/modules/ecommerce/service';
 import { parseVisualSignature } from '@/shared/lib/visual-signature.js';
@@ -23,7 +23,7 @@ function withBancoEmisor(ocr: any) {
 
 export async function GET(request: Request) {
   try {
-    const db = await getStateForRequest(request);
+    const db = await getPartialStateForRequest(request, ['ecommerce']);
     normalizeDashboardState(db);
     const currentUser = getRequestUser(request, db);
     if (!currentUser) {

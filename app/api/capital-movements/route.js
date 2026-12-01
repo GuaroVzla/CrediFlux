@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import {
   checkWritePermission, getRequestUser, canAccessRecord, scopeRecords,
-  getStateForRequest, saveStateForRequest, buildCapitalBody, normalizeDashboardState, summarize,
+  getStateForRequest, getPartialStateForRequest, saveStateForRequest, buildCapitalBody, normalizeDashboardState, summarize,
 } from '@/modules/capital/service';
 
 const MOVEMENT_TYPES = ['APORTE_CAPITAL', 'RETIRO_CAPITAL'];
@@ -18,7 +18,7 @@ function round2(value) {
 
 export async function GET(request) {
   try {
-    const db = await getStateForRequest(request);
+    const db = await getPartialStateForRequest(request, ['capitalMovements']);
     normalizeDashboardState(db);
     const user = getRequestUser(request, db);
     if (!user) {

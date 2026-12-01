@@ -7,6 +7,16 @@ test('la landing renderiza con el título de CrediFlux', async ({ page }) => {
   await expect(page.locator('body')).toBeVisible()
 })
 
+test('la respuesta incluye cabeceras de seguridad', async ({ request }) => {
+  const response = await request.get('/')
+  const headers = response.headers()
+
+  expect(headers['x-content-type-options']).toBe('nosniff')
+  expect(headers['x-frame-options']).toBe('SAMEORIGIN')
+  expect(headers['referrer-policy']).toBe('strict-origin-when-cross-origin')
+  expect(headers['x-powered-by']).toBeUndefined()
+})
+
 test('/api/health reporta el servicio activo y el estado de Supabase', async ({ request }) => {
   const response = await request.get('/api/health')
 

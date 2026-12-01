@@ -16,8 +16,12 @@ import { getTrustLevelConfig, computeClientTrust } from '@/modules/trust/service
 import useDebouncedValue from '@/hooks/useDebouncedValue.js';
 import usePaginationController from '@/hooks/usePaginationController.js';
 import PaginationControls from '@/components/ui/PaginationControls.jsx';
-import LoanEditModal from '@/components/loans/LoanEditModal';
-import LoanCreateModal from '@/components/loans/LoanCreateModal';
+import dynamic from 'next/dynamic';
+
+// Los modales sólo se necesitan al abrir un financiamiento: cargarlos de forma
+// diferida reduce el JavaScript de la primera carga del dashboard.
+const LoanEditModal = dynamic(() => import('@/components/loans/LoanEditModal'), { ssr: false });
+const LoanCreateModal = dynamic(() => import('@/components/loans/LoanCreateModal'), { ssr: false });
 import { checkIsExpired, calculateLicenseProgress } from '@/modules/license/service.js';
 import {
   getProductMargin,
@@ -45,7 +49,9 @@ import {
   paymentRealizedProfitUsd,
   paymentRecoveredCapitalUsd,
 } from '@/modules/payments/profit';
-import { computeOperatingCapital } from '@/modules/capital/operating-capital';
+import { buildInstallmentLedger } from '@/modules/payments/installment-ledger';
+import { hasPaymentReportsChanged } from '@/modules/payments/reports-diff';
+import { computeDashboardMetrics } from '@/modules/dashboard/metrics';
 
 const PATTERN_FALLBACK_IMAGE = '/uploads/sample-voucher.svg';
 
@@ -383,6 +389,13 @@ export default function CrediFluxApp() {
   const [loanSort, setLoanSort] = useState({ field: 'clientName', dir: 'asc' });
   const [historyModal, setHistoryModal] = useState(false);
   const [historySearch, setHistorySearch] = useState('');
+  // Historial con paginación y ventana temporal server-side. La carga inicial
+  // del dashboard sigue trayendo `payments` completo para los KPIs; el modal
+  // consulta sólo la página visible.
+  const [historyWindow, setHistoryWindow] = useState('all');
+  const [historyServerPage, setHistoryServerPage] = useState(1);
+  const [historyReload, setHistoryReload] = useState(0);
+  const [historyServer, setHistoryServer] = useState({ loading: false, error: false, data: null });
   const [loanStatsFilter, setLoanStatsFilter] = useState(() => {
     const now = new Date();
     const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -429,6 +442,37 @@ export default function CrediFluxApp() {
   const patternPagingController = usePaginationController(10);
   const capitalPaging = capitalPagingController.slice(capitalMovements);
   const patternPaging = patternPagingController.slice(receiptPatterns);
+
+  // Historial de pagos: página y búsqueda se resuelven en el servidor.
+  useEffect(() => {
+    if (!historyModal) return undefined;
+    const controller = new AbortController();
+    const params = new URLSearchParams({
+      page: String(historyServerPage),
+      pageSize: '10',
+    });
+    const term = debouncedHistorySearch.trim();
+    if (term) params.set('search', term);
+    if (historyWindow !== 'all') params.set('months', String(historyWindow));
+
+    setHistoryServer(prev => ({ ...prev, loading: true, error: false }));
+    fetch(`/api/payments?${params.toString()}`, {
+      headers: { 'x-user-id': currentUser?.id || '' },
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .then(res => res.json())
+      .then(data => {
+        if (!data?.success) throw new Error(data?.error || 'No se pudo cargar el historial');
+        setHistoryServer({ loading: false, error: false, data });
+      })
+      .catch(error => {
+        if (error?.name === 'AbortError') return;
+        setHistoryServer({ loading: false, error: true, data: null });
+      });
+
+    return () => controller.abort();
+  }, [historyModal, debouncedHistorySearch, historyWindow, historyServerPage, historyReload, currentUser?.id]);
 
   // Contact support info for expired license
   const SUPPORT_CONTACT_TEXT = "Licencia del sistema caducada, favor comunicarse con el administrador del sistema. Informacion de contacto: telefono: +584126770824 correo: Oswaldoserrano18@gmail.com";
@@ -845,7 +889,7 @@ export default function CrediFluxApp() {
       // legado de 7 peticiones para no romper la sincronización.
       let resClients, resProducts, resLoans, resPayments, resEcom, resSettings, resCapital, resLeads, resPaymentReports;
       try {
-        const resDashboard = await fetch('/api/dashboard', { headers });
+        const resDashboard = await fetch('/api/dashboard', { headers, cache: 'no-store' });
         const dashboard = await resDashboard.json();
         if (!dashboard.success) throw new Error(dashboard.error || 'Dashboard no disponible');
         resLeads = dashboard.leads;
@@ -859,14 +903,14 @@ export default function CrediFluxApp() {
         resCapital = dashboard.capitalMovements;
       } catch (dashboardError) {
         [resClients, resProducts, resLoans, resPayments, resEcom, resSettings, resCapital, resPaymentReports] = await Promise.all([
-          fetch('/api/clients', { headers }).then(r => r.json()),
-          fetch('/api/products', { headers }).then(r => r.json()),
-          fetch('/api/loans', { headers }).then(r => r.json()),
-          fetch('/api/payments', { headers }).then(r => r.json()),
-          fetch('/api/ecommerce', { headers }).then(r => r.json()),
-          fetch('/api/settings', { headers }).then(r => r.json()),
-          fetch('/api/capital-movements', { headers }).then(r => r.json()),
-          fetch('/api/payment-reports', { headers }).then(r => r.json())
+          fetch('/api/clients', { headers, cache: 'no-store' }).then(r => r.json()),
+          fetch('/api/products', { headers, cache: 'no-store' }).then(r => r.json()),
+          fetch('/api/loans', { headers, cache: 'no-store' }).then(r => r.json()),
+          fetch('/api/payments', { headers, cache: 'no-store' }).then(r => r.json()),
+          fetch('/api/ecommerce', { headers, cache: 'no-store' }).then(r => r.json()),
+          fetch('/api/settings', { headers, cache: 'no-store' }).then(r => r.json()),
+          fetch('/api/capital-movements', { headers, cache: 'no-store' }).then(r => r.json()),
+          fetch('/api/payment-reports', { headers, cache: 'no-store' }).then(r => r.json())
         ]);
       }
 
@@ -962,6 +1006,66 @@ export default function CrediFluxApp() {
       setLoading(false);
     }
   };
+
+  /**
+   * Refresca solo la bandeja de reportes de pago (y el KPI asociado) sin
+   * recargar el resto del dashboard. Se usa al recibir avisos en vivo, al
+   * volver a la pestaña y en el sondeo periódico de respaldo.
+   */
+  const refreshPaymentReports = useCallback(async () => {
+    try {
+      const savedUser = localStorage.getItem('crediflux_user') || localStorage.getItem('ricardo_user');
+      const userId = savedUser ? JSON.parse(savedUser).id : '';
+      const res = await fetch('/api/payment-reports', {
+        cache: 'no-store',
+        headers: { 'x-user-id': userId || currentUser?.id || '' }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        const nextReports = Array.isArray(data.paymentReports) ? data.paymentReports : [];
+        // Las URLs firmadas cambian en cada lectura; sin esta comparación el
+        // dashboard completo se re-renderizaría cada 20 s aunque no haya cambios.
+        setPaymentReports((previous) =>
+          hasPaymentReportsChanged(previous, nextReports) ? nextReports : previous,
+        );
+      }
+    } catch (e) {
+      // Silencioso: es una actualización de fondo, no debe romper la sesión.
+    }
+  }, [currentUser?.id]);
+
+  // Escucha en vivo los reportes creados desde /pago en otra pestaña del mismo
+  // navegador: el formulario público difunde `payment-report-created`.
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.BroadcastChannel === 'undefined') return;
+    const bc = new window.BroadcastChannel('crediflux-payment-reports');
+    bc.onmessage = (event) => {
+      const type = event.data?.type;
+      if (type === 'payment-report-created' || type === 'payment-report-resolved') {
+        refreshPaymentReports();
+      }
+    };
+    return () => bc.close();
+  }, [refreshPaymentReports]);
+
+  // Respaldo para reportes enviados desde otro dispositivo/navegador (donde
+  // BroadcastChannel no llega): sondea la bandeja mientras el dashboard está
+  // visible y refresca al recuperar el foco de la pestaña.
+  useEffect(() => {
+    if (!isAuthenticated || typeof window === 'undefined') return undefined;
+    const POLL_MS = 20000;
+    const refreshIfVisible = () => {
+      if (document.visibilityState === 'visible') refreshPaymentReports();
+    };
+    const interval = setInterval(refreshIfVisible, POLL_MS);
+    document.addEventListener('visibilitychange', refreshIfVisible);
+    window.addEventListener('focus', refreshIfVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', refreshIfVisible);
+      window.removeEventListener('focus', refreshIfVisible);
+    };
+  }, [isAuthenticated, refreshPaymentReports]);
 
   /** Activa o desactiva un producto directamente desde el catálogo. */
   const handleToggleProductActive = async (prod) => {
@@ -1079,6 +1183,15 @@ export default function CrediFluxApp() {
         return;
       }
       await fetchAllData();
+      // Otras pestañas con el dashboard abierto deben reflejar la decisión.
+      if (typeof window !== 'undefined' && typeof window.BroadcastChannel !== 'undefined') {
+        const bc = new window.BroadcastChannel('crediflux-payment-reports');
+        try {
+          bc.postMessage({ type: 'payment-report-resolved', reportId: report.id });
+        } finally {
+          bc.close();
+        }
+      }
       notify(data.message || (decision === 'approve'
         ? 'Reporte aprobado y pago registrado.'
         : 'Reporte de pago rechazado.'));
@@ -1281,6 +1394,7 @@ export default function CrediFluxApp() {
       if (d.success) {
         notify(d.message || 'Pago eliminado del historial');
         fetchAllData();
+        setHistoryReload(prev => prev + 1);
       } else {
         notify(d.error || 'Error al eliminar pago', 'error');
       }
@@ -1483,6 +1597,27 @@ export default function CrediFluxApp() {
       morosoDebtorsCount: new Set(morosos.map(l => l.clientId)).size,
     };
   }, [loans]);
+
+  // Métricas del dashboard memoizadas: sólo se recalculan cuando cambian los
+  // datos de origen o el filtro de período, no en cada tecla del resto de la UI.
+  const dashboardMetrics = useMemo(() => computeDashboardMetrics({
+    loans,
+    payments,
+    products,
+    ecommerceTransactions: ecommerceData?.transactions,
+    capitalMovements,
+    netCapital: capitalSummary?.netCapital,
+    bcvRate: dolarRates?.oficial,
+    dashPeriodMode,
+    dashMonth,
+    dashYear,
+    dashDateFrom,
+    dashDateTo,
+  }), [
+    loans, payments, products, ecommerceData?.transactions, capitalMovements,
+    capitalSummary?.netCapital, dolarRates?.oficial,
+    dashPeriodMode, dashMonth, dashYear, dashDateFrom, dashDateTo,
+  ]);
 
   // File Upload & OCR Handler
   const MAX_OCR_FILE_BYTES = 4 * 1024 * 1024; // Vercel limita el body a 4.5 MB
@@ -2004,14 +2139,6 @@ export default function CrediFluxApp() {
   const isUserExpired = checkIsExpired(currentUser);
   const licenseProgress = calculateLicenseProgress(currentUser);
 
-  // Meses del año para la gestión mensual
-  const monthLabels = [
-    { num: 1, name: "Enero" }, { num: 2, name: "Febrero" }, { num: 3, name: "Marzo" },
-    { num: 4, name: "Abril" }, { num: 5, name: "Mayo" }, { num: 6, name: "Junio" },
-    { num: 7, name: "Julio" }, { num: 8, name: "Agosto" }, { num: 9, name: "Septiembre" },
-    { num: 10, name: "Octubre" }, { num: 11, name: "Noviembre" }, { num: 12, name: "Diciembre" }
-  ];
-
   // --- RENDER LOGIN SCREEN (ESTRICTAMENTE PRIVADA - SIN REGISTRO PÚBLICO) ---
   if (!isAuthenticated) {
     return (
@@ -2404,180 +2531,23 @@ export default function CrediFluxApp() {
         {/* TAB 1: DASHBOARD GENERAL (RESUMEN FINANCIERO Y OPERATIVO)      */}
         {/* ============================================================== */}
         {activeTab === 'dashboard' && (() => {
-          const bcvRate = Number(dolarRates?.oficial) || 0;
-          const toBs = (usd) => (Number(usd) || 0) * bcvRate;
-
-          // --- Filtros cronológicos (dashboard) ---
-          const now = new Date();
-          const currentMonthKey = now.toISOString().slice(0, 7);
-          const currentYearStr = String(now.getFullYear());
-          const inDashPeriod = (dateLike) => {
-            if (!dateLike) return false;
-            const dStr = String(dateLike).slice(0, 10);
-            if (!/^\d{4}-\d{2}-\d{2}/.test(dStr)) return false;
-            if (dashPeriodMode === 'month') return dStr.startsWith(dashMonth || currentMonthKey);
-            if (dashPeriodMode === 'year') return dStr.startsWith(dashYear || currentYearStr);
-            if (dashPeriodMode === 'range') {
-              if (dashDateFrom && dStr < dashDateFrom) return false;
-              if (dashDateTo && dStr > dashDateTo) return false;
-              return Boolean(dashDateFrom || dashDateTo);
-            }
-            return true;
-          };
-          const dashPeriodLabel = (() => {
-            if (dashPeriodMode === 'month') {
-              const [y, m] = (dashMonth || currentMonthKey).split('-');
-              const names = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
-              return `${names[(Number(m) || 1) - 1] || dashMonth} ${y}`;
-            }
-            if (dashPeriodMode === 'year') return `Año ${dashYear || currentYearStr}`;
-            if (dashPeriodMode === 'range') {
-              if (dashDateFrom && dashDateTo) return `Desde ${dashDateFrom} hasta ${dashDateTo}`;
-              if (dashDateFrom) return `Desde ${dashDateFrom}`;
-              if (dashDateTo) return `Hasta ${dashDateTo}`;
-              return 'Rango personalizado';
-            }
-            return 'Período';
-          })();
-
-          const filteredPayments = (payments || []).filter(p => inDashPeriod(p.date || p.createdAt));
-          const filteredEcomTxs = (ecommerceData.transactions || []).filter(t => inDashPeriod(t.date || t.createdAt));
-          const filteredLoansMoney = (loans || []).filter(l => l && l.type === 'dinero' && inDashPeriod(l.createdAt || l.startDate));
-
-          const monthsOfYear = [
-            { v: '01', l: 'Enero' }, { v: '02', l: 'Febrero' }, { v: '03', l: 'Marzo' }, { v: '04', l: 'Abril' },
-            { v: '05', l: 'Mayo' }, { v: '06', l: 'Junio' }, { v: '07', l: 'Julio' }, { v: '08', l: 'Agosto' },
-            { v: '09', l: 'Septiembre' }, { v: '10', l: 'Octubre' }, { v: '11', l: 'Noviembre' }, { v: '12', l: 'Diciembre' }
-          ];
-          const selectedMonthNum = (dashMonth || currentMonthKey).split('-')[1] || '01';
-          const selectedMonthYear = (dashMonth || currentMonthKey).split('-')[0] || currentYearStr;
-
-          // --- Salidas / Egresos operativos ---
-          // Auditoría contable: el capital inyectado (patrimonio) y el dinero prestado
-          // (colocación recuperable) NO son gastos operativos, por lo que se excluyen
-          // de los egresos totales y se muestran por separado como colocaciones.
-          const egresoInventarioUsd = (products || []).reduce((sum, p) => sum + (Number(p.costPrice) || 0) * (Number(p.stock) || 0), 0);
-          const egresoComprasEcomUsd = filteredEcomTxs
-            .filter(t => t.type === 'compra')
-            .reduce((sum, t) => sum + (Number(t.amountUSD) || 0), 0);
-          const egresoComprasEcomBs = filteredEcomTxs
-            .filter(t => t.type === 'compra')
-            .reduce((sum, t) => sum + (Number(t.amountBs) || (bcvRate ? (Number(t.amountUSD) || 0) * bcvRate : 0)), 0);
-          const egresos = [
-            { label: 'Compras de inventario (operativas)', usd: egresoInventarioUsd, bs: toBs(egresoInventarioUsd), note: 'Stock actual' },
-            { label: 'Compras operativas de e-commerce', usd: egresoComprasEcomUsd, bs: egresoComprasEcomBs, note: 'Período' }
-          ];
-          const totalEgresosUsd = egresos.reduce((s, i) => s + i.usd, 0);
-          const totalEgresosBs = egresos.reduce((s, i) => s + i.bs, 0);
-
-          // Colocaciones: salidas recuperables que no forman parte del gasto operativo.
-          // El efectivo realmente entregado al cliente es `financedAmount` (base menos
-          // enganche/initial); ver `loanFinancedUsd`.
-          // Capital real de patrimonio: misma fuente que el KPI "Capital invertido neto".
-          // No se usa ecommerceData.summary.assignedCapital porque históricamente tenía
-          // un default de $5.000 que no corresponde a ningún aporte registrado.
-          const colocacionCapitalEcomUsd = Number(capitalSummary.netCapital) || 0;
-          const colocacionPrestamosUsd = filteredLoansMoney
-            .reduce((sum, l) => sum + loanFinancedUsd(l), 0);
-
-          // --- Entradas / Ingresos (Bs) ---
-          const ingresoPagosFinBs = filteredPayments.reduce((sum, p) => {
-            const usd = Number(p.amount) || 0;
-            const rate = Number(p.bcvRate) || bcvRate;
-            const bs = p.amountBs != null ? Number(p.amountBs) : (rate > 0 ? usd * rate : 0);
-            return sum + (Number.isFinite(bs) ? bs : 0);
-          }, 0);
-          const ingresoVentasEcomBs = filteredEcomTxs
-            .filter(t => t.type === 'venta')
-            .reduce((sum, t) => sum + (Number(t.amountBs) || (bcvRate ? (Number(t.amountUSD) || 0) * bcvRate : 0)), 0);
-          const totalEntradasBs = ingresoPagosFinBs + ingresoVentasEcomBs;
-          const ingresoPagosFinUsd = filteredPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-
-          // --- Ganancias netas ---
-          const loansById = (loans || []).reduce((acc, l) => { acc[l.id] = l; return acc; }, {});
-
-          // El capital devuelto por los préstamos en efectivo no es ingreso nuevo:
-          // es la recuperación del efectivo prestado. Se descuenta del flujo del
-          // período para no inflarlo; los pagos históricos sin tipo usan la
-          // proporción capital/total y los abonos a capital descuentan su monto.
-          const recoveredCapitalByLoan = {};
-          filteredPayments.forEach((p) => {
-            const loan = loansById[p.loanId];
-            if (!loan || loan.type !== 'dinero') return;
-            const disbursed = loanFinancedUsd(loan);
-            if (disbursed <= 0) return;
-            const capitalPart = paymentRecoveredCapitalUsd(loan, p);
-            if (capitalPart <= 0) return;
-            const previous = recoveredCapitalByLoan[loan.id] || 0;
-            recoveredCapitalByLoan[loan.id] = Math.min(disbursed, previous + capitalPart);
-          });
-          const capitalPrestamosRecuperadoUsd = Object.values(recoveredCapitalByLoan)
-            .reduce((sum, value) => sum + value, 0);
-
-          // En dinero, cada pago de intereses es ganancia completa; los abonos
-          // a capital no generan ganancia (sólo recuperan el efectivo prestado).
-          const gananciaFinUsd = filteredPayments.reduce(
-            (sum, p) => sum + paymentRealizedProfitUsd(loansById[p.loanId], p),
-            0
-          );
-          const gananciaFinBs = toBs(gananciaFinUsd);
-          const ecomVentasUsdPeriodo = filteredEcomTxs.filter(t => t.type === 'venta').reduce((s, t) => s + (Number(t.amountUSD) || 0), 0);
-          const ecomVentasBsPeriodo = filteredEcomTxs.filter(t => t.type === 'venta').reduce((s, t) => s + (Number(t.amountBs) || 0), 0);
-          const gananciaEcomUsd = ecomVentasUsdPeriodo - egresoComprasEcomUsd;
-          const gananciaEcomBs = ecomVentasBsPeriodo - egresoComprasEcomBs;
-          const totalGananciasUsd = gananciaFinUsd + gananciaEcomUsd;
-          const totalGananciasBs = gananciaFinBs + gananciaEcomBs;
-
-          // --- KPIs principales (jerarquía financiera) ---
-          const entradasPeriodoUsd = ingresoPagosFinUsd + ecomVentasUsdPeriodo;
-          // Las entradas incluyen capital + utilidad de los préstamos. Para que
-          // el flujo no cuente dos veces el efectivo prestado, se descuenta solo
-          // el capital recuperado en el período (la utilidad sí permanece).
-          const flujoNetoUsd = entradasPeriodoUsd - capitalPrestamosRecuperadoUsd - totalEgresosUsd;
-          const roiGlobal = capitalSummary.netCapital > 0
-            ? (totalGananciasUsd / capitalSummary.netCapital) * 100
-            : 0;
-          const activeLoansKpi = (loans || []).filter(l => l && !l.archived && l.status !== 'completado' && l.status !== 'archivado');
-          const carteraActivaUsd = activeLoansKpi.reduce((sum, l) => sum + (Number(l.stats?.pendingAmount) || 0), 0);
-
-          // --- Capital operativo (caja disponible) ---
-          // Saldo acumulado, no filtrado por período: responde cuánto del capital
-          // aportado sigue libre después de prestar y comprar inventario. El
-          // resultado neto de e-commerce (ventas − compras) sólo se descuenta si
-          // es pérdida; con utilidad aporta 0. `netCapital` queda intacto para
-          // ROI y límite de retiros.
-          const desembolsosPrestamosUsd = (loans || [])
-            .filter(l => l && l.type === 'dinero')
-            .reduce((sum, l) => sum + Math.max(0, loanFinancedUsd(l)), 0);
-          const recuperacionesCapitalUsd = (payments || [])
-            .reduce((sum, p) => sum + Math.max(0, paymentRecoveredCapitalUsd(loansById[p.loanId], p)), 0);
-          const inventarioUsd = (products || [])
-            .reduce((sum, p) => sum + Math.max(0, Number(p.costPrice) || 0) * Math.max(0, Number(p.stock) || 0), 0);
-          const comprasEcomAcumuladasUsd = (ecommerceData.transactions || [])
-            .filter(t => t?.type === 'compra')
-            .reduce((sum, t) => sum + Math.max(0, Number(t.amountUSD) || 0), 0);
-          const ventasEcomAcumuladasUsd = (ecommerceData.transactions || [])
-            .filter(t => t?.type === 'venta')
-            .reduce((sum, t) => sum + Math.max(0, Number(t.amountUSD) || 0), 0);
-          // Equivale a `grossNetUSD`. No se resta `assignedCapital`: ese capital
-          // ya está en `netCapital` y descontarlo aquí sería doble conteo.
-          // El helper se encarga de tomar sólo la parte negativa (pérdidas).
-          const gananciaEcomAcumuladaUsd = ventasEcomAcumuladasUsd - comprasEcomAcumuladasUsd;
-          const operatingCapital = computeOperatingCapital({
-            netCapital: capitalSummary.netCapital,
-            disbursedLoans: desembolsosPrestamosUsd,
-            recoveredPrincipal: recuperacionesCapitalUsd,
-            inventoryCost: inventarioUsd,
-            ecommerceNetProfit: gananciaEcomAcumuladaUsd,
-          });
-
-          // --- Datos del módulo "Gestionar Capital" ---
-          const recentCapitalMovements = (capitalMovements || []).slice(0, 6);
-          const monthNameFor = (dateLike) => {
-            const d = new Date(dateLike || 0);
-            if (Number.isNaN(d.getTime())) return '—';
-            return `${monthLabels[d.getMonth()]?.name || ''} ${d.getFullYear()}`.trim();
-          };
+          // Cálculos puros extraídos y memoizados en `dashboardMetrics`.
+          const {
+            bcvRate, toBs, currentMonthKey, currentYearNum, dashPeriodLabel,
+            filteredPayments, filteredEcomTxs, filteredLoansMoney,
+            monthsOfYear, selectedMonthNum, selectedMonthYear,
+            egresoInventarioUsd, egresoComprasEcomUsd, egresoComprasEcomBs,
+            egresos, totalEgresosUsd, totalEgresosBs,
+            colocacionCapitalEcomUsd, colocacionPrestamosUsd,
+            ingresoPagosFinBs, ingresoVentasEcomBs, totalEntradasBs, ingresoPagosFinUsd,
+            loansById, capitalPrestamosRecuperadoUsd,
+            gananciaFinUsd, gananciaFinBs, ecomVentasUsdPeriodo, ecomVentasBsPeriodo,
+            gananciaEcomUsd, gananciaEcomBs, totalGananciasUsd, totalGananciasBs,
+            entradasPeriodoUsd, flujoNetoUsd, roiGlobal, activeLoansKpi, carteraActivaUsd,
+            desembolsosPrestamosUsd, recuperacionesCapitalUsd, inventarioUsd,
+            comprasEcomAcumuladasUsd, ventasEcomAcumuladasUsd, gananciaEcomAcumuladaUsd,
+            operatingCapital, recentCapitalMovements, monthNameFor,
+          } = dashboardMetrics;
 
           const urgentCount = morosoLoans.length + proximoLoans.length;
           const card = `rounded-3xl border ${themeDark ? 'bg-slate-900/60 border-slate-800' : 'bg-white border-slate-200'} shadow-sm`;
@@ -2623,7 +2593,7 @@ export default function CrediFluxApp() {
                         className={periodInputCls}
                         title="Año"
                       >
-                        {Array.from({ length: 6 }, (_, i) => String(now.getFullYear() - 4 + i)).map(y => (
+                        {Array.from({ length: 6 }, (_, i) => String(currentYearNum - 4 + i)).map(y => (
                           <option key={y} value={y}>{y}</option>
                         ))}
                       </select>
@@ -2637,7 +2607,7 @@ export default function CrediFluxApp() {
                         onChange={(e) => setDashYear(e.target.value)}
                         className={periodInputCls}
                       >
-                        {Array.from({ length: 6 }, (_, i) => String(now.getFullYear() - 4 + i)).map(y => (
+                        {Array.from({ length: 6 }, (_, i) => String(currentYearNum - 4 + i)).map(y => (
                           <option key={y} value={y}>{y}</option>
                         ))}
                       </select>
@@ -2906,6 +2876,271 @@ export default function CrediFluxApp() {
                       </div>
                     </div>
                   </div>
+                </div>
+              </div>
+            </section>
+
+            {/* Bloque: Cobros vencidos, solicitudes y accesos rápidos */}
+            <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <div className="lg:col-span-2" id="solicitudes-kpi">
+                <div className={`${card} p-5 h-full`}>
+                  <div className="flex items-center justify-between mb-3">
+                    <h3 className="text-sm font-bold text-slate-200 flex items-center gap-2">
+                      <Clock className="w-4 h-4 text-amber-400" />
+                      Cobros vencidos y solicitudes
+                    </h3>
+                    <button type="button" onClick={() => setActiveTab('loans')} className="text-xs font-semibold text-emerald-400 hover:text-emerald-400">
+                      Ver financiamientos ({activeLoans.length}) →
+                    </button>
+                  </div>
+
+                  <div className="space-y-4">
+                    {/* Reportes de pago enviados desde el enlace público /pago */}
+                    {pendingPaymentReportCount > 0 && (
+                      <div className="space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-xs font-bold uppercase tracking-wide text-cyan-400">
+                            Reportes de pago ({pendingPaymentReportCount})
+                          </p>
+                          <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300' : 'border-cyan-300 bg-cyan-50 text-cyan-800'}`}>
+                            Por revisar
+                          </span>
+                        </div>
+                        {pendingPaymentReports.slice(0, 4).map(report => (
+                          <div key={report.id} className={`flex flex-col gap-3 rounded-2xl border p-3 sm:flex-row sm:items-center sm:justify-between ${themeDark ? 'border-cyan-500/25 bg-cyan-500/5' : 'border-cyan-200 bg-cyan-50/70'}`}>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200' : 'border-cyan-300 bg-cyan-100 text-cyan-900'}`}>
+                                  Reporte de pago
+                                </span>
+                                {!report.receiptUrl && (
+                                  <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'border-amber-500/40 bg-amber-500/15 text-amber-200' : 'border-amber-300 bg-amber-100 text-amber-800'}`}>
+                                    Sin comprobante
+                                  </span>
+                                )}
+                                <h5 className={`truncate text-sm font-semibold ${themeDark ? 'text-slate-100' : 'text-slate-900'}`}>
+                                  {report.clientName} <span className={`text-xs font-normal ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>({report.dni})</span>
+                                </h5>
+                              </div>
+                              <p className={`mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs leading-snug ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                                <span className={`font-medium ${themeDark ? 'text-slate-300' : 'text-slate-700'}`}>{report.productName || (report.loanType === 'dinero' ? 'Préstamo de dinero' : 'Financiamiento')}</span>
+                                <span aria-hidden="true">•</span>
+                                <span>{PAYMENT_REPORT_TYPE_LABELS[report.paymentType] || 'Pago'}</span>
+                                <span aria-hidden="true">•</span>
+                                <span className="font-bold tabular-nums text-cyan-300">{fmtUsd(report.amount)}</span>
+                                {report.paidAmountBs != null && (
+                                  <>
+                                    <span aria-hidden="true">•</span>
+                                    <span className={`font-bold tabular-nums ${themeDark ? 'text-amber-300' : 'text-amber-700'}`}>
+                                      Bs {Number(report.paidAmountBs).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </span>
+                                  </>
+                                )}
+                                {report.reportedDate && (
+                                  <>
+                                    <span aria-hidden="true">•</span>
+                                    <span>{report.reportedDate}</span>
+                                  </>
+                                )}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button type="button"
+                                aria-label={`Ver comprobante de ${report.clientName}`}
+                                title={report.receiptUrl ? 'Ver comprobante' : 'Reporte sin comprobante'}
+                                disabled={!report.receiptUrl}
+                                onClick={() => setReceiptPreview({
+                                  open: true,
+                                  url: report.receiptUrl || '',
+                                  title: `Comprobante de ${report.clientName} · ${fmtUsd(report.amount)}`
+                                })}
+                                className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-2 text-cyan-300 hover:bg-cyan-500/20 disabled:opacity-40"
+                              >
+                                <Eye className="h-4 w-4" />
+                              </button>
+                              <button type="button"
+                                disabled={paymentReportBusyId === String(report.id)}
+                                onClick={() => handlePaymentReportDecision(report, 'reject')}
+                                className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-bold text-rose-400 hover:bg-rose-500/20 disabled:opacity-50"
+                              >
+                                Rechazar
+                              </button>
+                              <button type="button"
+                                disabled={paymentReportBusyId === String(report.id)}
+                                onClick={() => handlePaymentReportDecision(report, 'approve')}
+                                className="rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-600 disabled:opacity-50"
+                              >
+                                {paymentReportBusyId === String(report.id) ? 'Procesando…' : 'Aprobar'}
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                        {pendingPaymentReportCount > 4 && (
+                          <p className="text-center text-xs text-slate-400">y {pendingPaymentReportCount - 4} reportes más…</p>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Solicitudes enviadas desde el enlace público */}
+                    {pendingLeadCount > 0 && (
+                      <div className="space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-xs font-bold uppercase tracking-wide text-emerald-400">
+                            Solicitudes pendientes ({pendingLeadCount})
+                          </p>
+                          <button type="button" onClick={copyShareLink} className="text-xs font-semibold text-emerald-400 hover:text-emerald-300">
+                            {shareCopied ? '¡Enlace copiado!' : 'Copiar enlace del formulario'}
+                          </button>
+                        </div>
+                        {pendingLeads.slice(0, 4).map(lead => (
+                          <div key={lead.id} className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-2xl border ${themeDark ? 'bg-emerald-500/5 border-emerald-500/20' : 'bg-emerald-50/70 border-emerald-200'}`}>
+                            <div className="min-w-0">
+                              <h5 className={`font-semibold text-sm truncate ${themeDark ? 'text-slate-100' : 'text-slate-900'}`}>
+                                {lead.name} <span className={`font-normal text-xs ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>({lead.dni})</span>
+                              </h5>
+                              <p className={`mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs leading-snug ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                                <span className={`font-medium ${themeDark ? 'text-slate-300' : 'text-slate-700'}`}>{lead.productName || 'Producto'}</span>
+                                <span aria-hidden="true">•</span>
+                                <span>Cantidad: {Number(lead.quantity) || 1}</span>
+                                <span aria-hidden="true">•</span>
+                                <span className="tabular-nums">{Number(lead.interestRate) || 0}% interés</span>
+                                <span aria-hidden="true">•</span>
+                                <span className="tabular-nums">{Number(lead.installmentCount) || 0} cuotas</span>
+                                <span aria-hidden="true">•</span>
+                                <span className={`font-bold tabular-nums ${themeDark ? 'text-emerald-300' : 'text-emerald-700'}`}>
+                                  Total esperado: {fmtUsd(lead.totalAmount)}
+                                </span>
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button type="button"
+                                disabled={leadBusyId === String(lead.id)}
+                                onClick={() => handleLeadDecision(lead, 'reject')}
+                                className="px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 font-bold text-xs disabled:opacity-50"
+                              >
+                                Rechazar
+                              </button>
+                              <button type="button"
+                                disabled={leadBusyId === String(lead.id)}
+                                onClick={() => handleLeadDecision(lead, 'approve')}
+                                className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-xs disabled:opacity-50"
+                              >
+                                {leadBusyId === String(lead.id) ? 'Procesando…' : 'Aprobar'}
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                        {pendingLeadCount > 4 && (
+                          <p className="text-xs text-slate-400 text-center">y {pendingLeadCount - 4} solicitudes más…</p>
+                        )}
+                      </div>
+                    )}
+
+                    {urgentCount === 0 && pendingLeadCount === 0 && pendingPaymentReportCount === 0 ? (
+                      <div className="text-center py-10 text-slate-400">
+                        <CheckCircle className="w-10 h-10 text-emerald-400 mx-auto mb-2 opacity-70" />
+                        <p className="text-sm font-medium">Toda la cartera está al día y no hay solicitudes pendientes.</p>
+                      </div>
+                    ) : urgentCount > 0 ? (
+                      <div className="space-y-2.5">
+                        {pendingLeadCount > 0 && (
+                          <p className="text-xs font-bold uppercase tracking-wide text-amber-400">Cobros vencidos y próximos</p>
+                        )}
+                        {loans
+                          .filter(l => l.status === 'moroso' || l.status === 'proximo')
+                          .slice(0, 4)
+                          .map(loan => (
+                            <div key={loan.id} className="flex items-center justify-between p-3 rounded-2xl bg-slate-800/40 border border-slate-800 hover:border-slate-700 transition-all">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${loan.status === 'moroso' ? 'bg-rose-500 motion-safe:animate-pulse' : 'bg-amber-400'}`} />
+                                <div className="min-w-0">
+                                  <h5 className="font-semibold text-sm text-slate-200 truncate">{loan.clientName}</h5>
+                                  <p className="text-xs text-slate-400 truncate">{loan.productName} • Cuota: {fmtUsd(loan.installmentAmount)}</p>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className={`px-2 py-0.5 rounded-full text-xs font-bold border ${loan.status === 'moroso' ? 'bg-rose-500/10 text-rose-400 border-rose-500/20' : 'bg-amber-500/10 text-amber-400 border-amber-500/20'}`}>
+                                  {loan.status === 'moroso' ? 'Atrasado' : 'Próximo'}
+                                </span>
+                                <button type="button"
+                                  onClick={() => {
+                                    if (isUserExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
+                                    const firstUnpaid = (loan.installments || []).find(i => !i.paid);
+                                    setQuickPayMode('cuota');
+                                    setQuickPayInstallment(firstUnpaid ? String(firstUnpaid.number) : '');
+                                    setQuickPayAmount(firstUnpaid
+                                      ? Number(firstUnpaid.amount).toFixed(2)
+                                      : pendingBalance(loan.installments).toFixed(2));
+                                    setQuickPayModal({ open: true, loan });
+                                  }}
+                                  className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-xs"
+                                >
+                                  Cobrar
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+
+              {/* Accesos rápidos */}
+              <div className={`${card} p-5 h-fit`}>
+                <h3 className="text-sm font-bold text-slate-200 mb-3 flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-emerald-400" />
+                  Accesos rápidos
+                </h3>
+                <div className="space-y-2.5">
+                  <button type="button"
+                    onClick={() => {
+                      if (isUserExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
+                      setLoanModal({
+                        open: true,
+                        data: { clientId: '', type: 'producto', productId: '', principal: '', downPayment: 0, interestRate: 15, interestRateUnlocked: false, installmentCount: 4, frequency: 'quincenal', startDate: new Date().toISOString().split('T')[0], notes: '' }
+                      });
+                    }}
+                    className={`w-full flex items-center justify-between p-3 rounded-2xl font-semibold text-xs transition-all border ${themeDark ? 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/20 text-emerald-400' : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-900 shadow-sm'}`}
+                  >
+                    <span className="flex items-center gap-2"><Plus className="w-4 h-4" />Nuevo financiamiento</span>
+                    <ArrowUpRight className="w-4 h-4" />
+                  </button>
+                  <button type="button"
+                    onClick={openLeadLinkModal}
+                    className={`w-full flex items-center justify-between p-3 rounded-2xl font-semibold text-xs transition-all border ${themeDark ? 'bg-teal-500/10 hover:bg-teal-500/20 border-teal-500/20 text-teal-300' : 'bg-teal-50 hover:bg-teal-100 border-teal-300 text-teal-950 shadow-sm'}`}
+                  >
+                    <span className="flex items-center gap-2"><FileText className="w-4 h-4" />Link de solicitud y pago</span>
+                    <ArrowUpRight className="w-4 h-4" />
+                  </button>
+                  <button type="button"
+                    onClick={() => { if (isUserExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; } setClientModal({ open: true, data: null }); }}
+                    className={`w-full flex items-center justify-between p-3 rounded-2xl font-semibold text-xs transition-all border ${themeDark ? 'bg-slate-800/80 hover:bg-slate-800 border-slate-700 text-slate-200' : 'bg-slate-50 hover:bg-slate-100 border-slate-300 text-slate-800 shadow-sm'}`}
+                  >
+                    <span className="flex items-center gap-2"><User className="w-4 h-4" />Registrar cliente</span>
+                    <ArrowUpRight className="w-4 h-4" />
+                  </button>
+                  <button type="button"
+                    onClick={() => { if (isUserExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; } setProductModal({ open: true, data: null }); }}
+                    className={`w-full flex items-center justify-between p-3 rounded-2xl font-semibold text-xs transition-all border ${themeDark ? 'bg-indigo-500/10 hover:bg-indigo-500/20 border-indigo-500/20 text-indigo-300' : 'bg-indigo-50 hover:bg-indigo-100 border-indigo-300 text-indigo-950 shadow-sm'}`}
+                  >
+                    <span className="flex items-center gap-2"><Smartphone className="w-4 h-4" />Crear producto</span>
+                    <ArrowUpRight className="w-4 h-4" />
+                  </button>
+                  <button type="button"
+                    onClick={() => setActiveTab('ecommerce')}
+                    className={`w-full flex items-center justify-between p-3 rounded-2xl font-semibold text-xs transition-all border ${themeDark ? 'bg-teal-500/10 hover:bg-teal-500/20 border-teal-500/20 text-teal-300' : 'bg-teal-50 hover:bg-teal-100 border-teal-300 text-teal-950 shadow-sm'}`}
+                  >
+                    <span className="flex items-center gap-2"><Upload className="w-4 h-4" />Subir comprobante (OCR)</span>
+                    <ArrowUpRight className="w-4 h-4" />
+                  </button>
+                  <button type="button"
+                    onClick={() => setActiveTab('loans')}
+                    className={`w-full flex items-center justify-between p-3 rounded-2xl font-semibold text-xs transition-all border ${themeDark ? 'bg-slate-800/80 hover:bg-slate-800 border-slate-700 text-slate-200' : 'bg-slate-50 hover:bg-slate-100 border-slate-300 text-slate-800 shadow-sm'}`}
+                  >
+                    <span className="flex items-center gap-2"><Wallet className="w-4 h-4" />Registrar abono / cuota</span>
+                    <ArrowUpRight className="w-4 h-4" />
+                  </button>
                 </div>
               </div>
             </section>
@@ -3203,270 +3438,6 @@ export default function CrediFluxApp() {
               </div>
             )}
 
-            {/* Bloque: Cobros vencidos, solicitudes y accesos rápidos */}
-            <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-              <div className="lg:col-span-2" id="solicitudes-kpi">
-                <div className={`${card} p-5 h-full`}>
-                  <div className="flex items-center justify-between mb-3">
-                    <h3 className="text-sm font-bold text-slate-200 flex items-center gap-2">
-                      <Clock className="w-4 h-4 text-amber-400" />
-                      Cobros vencidos y solicitudes
-                    </h3>
-                    <button type="button" onClick={() => setActiveTab('loans')} className="text-xs font-semibold text-emerald-400 hover:text-emerald-400">
-                      Ver financiamientos ({activeLoans.length}) →
-                    </button>
-                  </div>
-
-                  <div className="space-y-4">
-                    {/* Reportes de pago enviados desde el enlace público /pago */}
-                    {pendingPaymentReportCount > 0 && (
-                      <div className="space-y-2.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <p className="text-xs font-bold uppercase tracking-wide text-cyan-400">
-                            Reportes de pago ({pendingPaymentReportCount})
-                          </p>
-                          <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300' : 'border-cyan-300 bg-cyan-50 text-cyan-800'}`}>
-                            Por revisar
-                          </span>
-                        </div>
-                        {pendingPaymentReports.slice(0, 4).map(report => (
-                          <div key={report.id} className={`flex flex-col gap-3 rounded-2xl border p-3 sm:flex-row sm:items-center sm:justify-between ${themeDark ? 'border-cyan-500/25 bg-cyan-500/5' : 'border-cyan-200 bg-cyan-50/70'}`}>
-                            <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200' : 'border-cyan-300 bg-cyan-100 text-cyan-900'}`}>
-                                  Reporte de pago
-                                </span>
-                                {!report.receiptUrl && (
-                                  <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'border-amber-500/40 bg-amber-500/15 text-amber-200' : 'border-amber-300 bg-amber-100 text-amber-800'}`}>
-                                    Sin comprobante
-                                  </span>
-                                )}
-                                <h5 className={`truncate text-sm font-semibold ${themeDark ? 'text-slate-100' : 'text-slate-900'}`}>
-                                  {report.clientName} <span className={`text-xs font-normal ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>({report.dni})</span>
-                                </h5>
-                              </div>
-                              <p className={`mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs leading-snug ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                                <span className={`font-medium ${themeDark ? 'text-slate-300' : 'text-slate-700'}`}>{report.productName || (report.loanType === 'dinero' ? 'Préstamo de dinero' : 'Financiamiento')}</span>
-                                <span aria-hidden="true">•</span>
-                                <span>{PAYMENT_REPORT_TYPE_LABELS[report.paymentType] || 'Pago'}</span>
-                                <span aria-hidden="true">•</span>
-                                <span className="font-bold tabular-nums text-cyan-300">{fmtUsd(report.amount)}</span>
-                                {report.paidAmountBs != null && (
-                                  <>
-                                    <span aria-hidden="true">•</span>
-                                    <span className={`font-bold tabular-nums ${themeDark ? 'text-amber-300' : 'text-amber-700'}`}>
-                                      Bs {Number(report.paidAmountBs).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                    </span>
-                                  </>
-                                )}
-                                {report.reportedDate && (
-                                  <>
-                                    <span aria-hidden="true">•</span>
-                                    <span>{report.reportedDate}</span>
-                                  </>
-                                )}
-                              </p>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <button type="button"
-                                aria-label={`Ver comprobante de ${report.clientName}`}
-                                title={report.receiptUrl ? 'Ver comprobante' : 'Reporte sin comprobante'}
-                                disabled={!report.receiptUrl}
-                                onClick={() => setReceiptPreview({
-                                  open: true,
-                                  url: report.receiptUrl || '',
-                                  title: `Comprobante de ${report.clientName} · ${fmtUsd(report.amount)}`
-                                })}
-                                className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-2 text-cyan-300 hover:bg-cyan-500/20 disabled:opacity-40"
-                              >
-                                <Eye className="h-4 w-4" />
-                              </button>
-                              <button type="button"
-                                disabled={paymentReportBusyId === String(report.id)}
-                                onClick={() => handlePaymentReportDecision(report, 'reject')}
-                                className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-bold text-rose-400 hover:bg-rose-500/20 disabled:opacity-50"
-                              >
-                                Rechazar
-                              </button>
-                              <button type="button"
-                                disabled={paymentReportBusyId === String(report.id)}
-                                onClick={() => handlePaymentReportDecision(report, 'approve')}
-                                className="rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-600 disabled:opacity-50"
-                              >
-                                {paymentReportBusyId === String(report.id) ? 'Procesando…' : 'Aprobar'}
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                        {pendingPaymentReportCount > 4 && (
-                          <p className="text-center text-xs text-slate-400">y {pendingPaymentReportCount - 4} reportes más…</p>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Solicitudes enviadas desde el enlace público */}
-                    {pendingLeadCount > 0 && (
-                      <div className="space-y-2.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <p className="text-xs font-bold uppercase tracking-wide text-emerald-400">
-                            Solicitudes pendientes ({pendingLeadCount})
-                          </p>
-                          <button type="button" onClick={copyShareLink} className="text-xs font-semibold text-emerald-400 hover:text-emerald-300">
-                            {shareCopied ? '¡Enlace copiado!' : 'Copiar enlace del formulario'}
-                          </button>
-                        </div>
-                        {pendingLeads.slice(0, 4).map(lead => (
-                          <div key={lead.id} className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-2xl border ${themeDark ? 'bg-emerald-500/5 border-emerald-500/20' : 'bg-emerald-50/70 border-emerald-200'}`}>
-                            <div className="min-w-0">
-                              <h5 className={`font-semibold text-sm truncate ${themeDark ? 'text-slate-100' : 'text-slate-900'}`}>
-                                {lead.name} <span className={`font-normal text-xs ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>({lead.dni})</span>
-                              </h5>
-                              <p className={`mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs leading-snug ${themeDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                                <span className={`font-medium ${themeDark ? 'text-slate-300' : 'text-slate-700'}`}>{lead.productName || 'Producto'}</span>
-                                <span aria-hidden="true">•</span>
-                                <span>Cantidad: {Number(lead.quantity) || 1}</span>
-                                <span aria-hidden="true">•</span>
-                                <span className="tabular-nums">{Number(lead.interestRate) || 0}% interés</span>
-                                <span aria-hidden="true">•</span>
-                                <span className="tabular-nums">{Number(lead.installmentCount) || 0} cuotas</span>
-                                <span aria-hidden="true">•</span>
-                                <span className={`font-bold tabular-nums ${themeDark ? 'text-emerald-300' : 'text-emerald-700'}`}>
-                                  Total esperado: {fmtUsd(lead.totalAmount)}
-                                </span>
-                              </p>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <button type="button"
-                                disabled={leadBusyId === String(lead.id)}
-                                onClick={() => handleLeadDecision(lead, 'reject')}
-                                className="px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 font-bold text-xs disabled:opacity-50"
-                              >
-                                Rechazar
-                              </button>
-                              <button type="button"
-                                disabled={leadBusyId === String(lead.id)}
-                                onClick={() => handleLeadDecision(lead, 'approve')}
-                                className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-xs disabled:opacity-50"
-                              >
-                                {leadBusyId === String(lead.id) ? 'Procesando…' : 'Aprobar'}
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                        {pendingLeadCount > 4 && (
-                          <p className="text-xs text-slate-400 text-center">y {pendingLeadCount - 4} solicitudes más…</p>
-                        )}
-                      </div>
-                    )}
-
-                    {urgentCount === 0 && pendingLeadCount === 0 && pendingPaymentReportCount === 0 ? (
-                      <div className="text-center py-10 text-slate-400">
-                        <CheckCircle className="w-10 h-10 text-emerald-400 mx-auto mb-2 opacity-70" />
-                        <p className="text-sm font-medium">Toda la cartera está al día y no hay solicitudes pendientes.</p>
-                      </div>
-                    ) : urgentCount > 0 ? (
-                      <div className="space-y-2.5">
-                        {pendingLeadCount > 0 && (
-                          <p className="text-xs font-bold uppercase tracking-wide text-amber-400">Cobros vencidos y próximos</p>
-                        )}
-                        {loans
-                          .filter(l => l.status === 'moroso' || l.status === 'proximo')
-                          .slice(0, 4)
-                          .map(loan => (
-                            <div key={loan.id} className="flex items-center justify-between p-3 rounded-2xl bg-slate-800/40 border border-slate-800 hover:border-slate-700 transition-all">
-                              <div className="flex items-center gap-3 min-w-0">
-                                <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${loan.status === 'moroso' ? 'bg-rose-500 motion-safe:animate-pulse' : 'bg-amber-400'}`} />
-                                <div className="min-w-0">
-                                  <h5 className="font-semibold text-sm text-slate-200 truncate">{loan.clientName}</h5>
-                                  <p className="text-xs text-slate-400 truncate">{loan.productName} • Cuota: {fmtUsd(loan.installmentAmount)}</p>
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-2 shrink-0">
-                                <span className={`px-2 py-0.5 rounded-full text-xs font-bold border ${loan.status === 'moroso' ? 'bg-rose-500/10 text-rose-400 border-rose-500/20' : 'bg-amber-500/10 text-amber-400 border-amber-500/20'}`}>
-                                  {loan.status === 'moroso' ? 'Atrasado' : 'Próximo'}
-                                </span>
-                                <button type="button"
-                                  onClick={() => {
-                                    if (isUserExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
-                                    const firstUnpaid = (loan.installments || []).find(i => !i.paid);
-                                    setQuickPayMode('cuota');
-                                    setQuickPayInstallment(firstUnpaid ? String(firstUnpaid.number) : '');
-                                    setQuickPayAmount(firstUnpaid
-                                      ? Number(firstUnpaid.amount).toFixed(2)
-                                      : pendingBalance(loan.installments).toFixed(2));
-                                    setQuickPayModal({ open: true, loan });
-                                  }}
-                                  className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-xs"
-                                >
-                                  Cobrar
-                                </button>
-                              </div>
-                            </div>
-                          ))}
-                      </div>
-                    ) : null}
-                  </div>
-                </div>
-              </div>
-
-              {/* Accesos rápidos */}
-              <div className={`${card} p-5 h-fit`}>
-                <h3 className="text-sm font-bold text-slate-200 mb-3 flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-emerald-400" />
-                  Accesos rápidos
-                </h3>
-                <div className="space-y-2.5">
-                  <button type="button"
-                    onClick={() => {
-                      if (isUserExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
-                      setLoanModal({
-                        open: true,
-                        data: { clientId: '', type: 'producto', productId: '', principal: '', downPayment: 0, interestRate: 15, interestRateUnlocked: false, installmentCount: 4, frequency: 'quincenal', startDate: new Date().toISOString().split('T')[0], notes: '' }
-                      });
-                    }}
-                    className={`w-full flex items-center justify-between p-3 rounded-2xl font-semibold text-xs transition-all border ${themeDark ? 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/20 text-emerald-400' : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-900 shadow-sm'}`}
-                  >
-                    <span className="flex items-center gap-2"><Plus className="w-4 h-4" />Nuevo financiamiento</span>
-                    <ArrowUpRight className="w-4 h-4" />
-                  </button>
-                  <button type="button"
-                    onClick={openLeadLinkModal}
-                    className={`w-full flex items-center justify-between p-3 rounded-2xl font-semibold text-xs transition-all border ${themeDark ? 'bg-teal-500/10 hover:bg-teal-500/20 border-teal-500/20 text-teal-300' : 'bg-teal-50 hover:bg-teal-100 border-teal-300 text-teal-950 shadow-sm'}`}
-                  >
-                    <span className="flex items-center gap-2"><FileText className="w-4 h-4" />Link de solicitud y pago</span>
-                    <ArrowUpRight className="w-4 h-4" />
-                  </button>
-                  <button type="button"
-                    onClick={() => { if (isUserExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; } setClientModal({ open: true, data: null }); }}
-                    className={`w-full flex items-center justify-between p-3 rounded-2xl font-semibold text-xs transition-all border ${themeDark ? 'bg-slate-800/80 hover:bg-slate-800 border-slate-700 text-slate-200' : 'bg-slate-50 hover:bg-slate-100 border-slate-300 text-slate-800 shadow-sm'}`}
-                  >
-                    <span className="flex items-center gap-2"><User className="w-4 h-4" />Registrar cliente</span>
-                    <ArrowUpRight className="w-4 h-4" />
-                  </button>
-                  <button type="button"
-                    onClick={() => { if (isUserExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; } setProductModal({ open: true, data: null }); }}
-                    className={`w-full flex items-center justify-between p-3 rounded-2xl font-semibold text-xs transition-all border ${themeDark ? 'bg-indigo-500/10 hover:bg-indigo-500/20 border-indigo-500/20 text-indigo-300' : 'bg-indigo-50 hover:bg-indigo-100 border-indigo-300 text-indigo-950 shadow-sm'}`}
-                  >
-                    <span className="flex items-center gap-2"><Smartphone className="w-4 h-4" />Crear producto</span>
-                    <ArrowUpRight className="w-4 h-4" />
-                  </button>
-                  <button type="button"
-                    onClick={() => setActiveTab('ecommerce')}
-                    className={`w-full flex items-center justify-between p-3 rounded-2xl font-semibold text-xs transition-all border ${themeDark ? 'bg-teal-500/10 hover:bg-teal-500/20 border-teal-500/20 text-teal-300' : 'bg-teal-50 hover:bg-teal-100 border-teal-300 text-teal-950 shadow-sm'}`}
-                  >
-                    <span className="flex items-center gap-2"><Upload className="w-4 h-4" />Subir comprobante (OCR)</span>
-                    <ArrowUpRight className="w-4 h-4" />
-                  </button>
-                  <button type="button"
-                    onClick={() => setActiveTab('loans')}
-                    className={`w-full flex items-center justify-between p-3 rounded-2xl font-semibold text-xs transition-all border ${themeDark ? 'bg-slate-800/80 hover:bg-slate-800 border-slate-700 text-slate-200' : 'bg-slate-50 hover:bg-slate-100 border-slate-300 text-slate-800 shadow-sm'}`}
-                  >
-                    <span className="flex items-center gap-2"><Wallet className="w-4 h-4" />Registrar abono / cuota</span>
-                    <ArrowUpRight className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            </section>
           </div>
           );
         })()}
@@ -3975,6 +3946,13 @@ export default function CrediFluxApp() {
                               .filter(p => String(p?.loanId) === String(loan.id))
                               .reduce((sum, p) => sum + paymentRecoveredCapitalUsd(loan, p), 0)
                           : 0;
+                        // Monto real abonado a cada cuota según las transacciones
+                        // registradas (incluye abonos parciales). El valor teórico
+                        // de `inst.amount` se conserva aparte como referencia.
+                        const installmentLedger = buildInstallmentLedger(
+                          (payments || []).filter(p => String(p?.loanId) === String(loan.id)),
+                          { isCashLoan }
+                        );
                         const fmtFechaAbono = (value) => {
                           if (!value) return '—';
                           const match = String(value).match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -4137,7 +4115,14 @@ export default function CrediFluxApp() {
                                     </span>
                                   </div>
                                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5">
-                                    {(loan.installments || []).map(inst => (
+                                    {(loan.installments || []).map(inst => {
+                                      const ledgerEntry = installmentLedger.get(Number(inst.number));
+                                      const realPaid = Number((ledgerEntry?.paid || 0).toFixed(2));
+                                      const expectedAmount = Math.max(Number(inst.amount) || 0, ledgerEntry?.expected || 0);
+                                      const pendingRow = inst.paid ? 0 : (Number(inst.amount) || 0);
+                                      const isPartial = !inst.paid && realPaid > 0;
+                                      const paidLabel = inst.paid ? 'Pagado real' : isPartial ? 'Pagado (parcial)' : 'Sin abonos';
+                                      return (
                                       <div
                                         key={inst.number}
                                         className={`p-3 rounded-2xl border text-xs flex flex-col justify-between ${inst.paid
@@ -4153,7 +4138,23 @@ export default function CrediFluxApp() {
                                             ? <CheckCircle className="w-3.5 h-3.5 text-emerald-400" />
                                             : <Clock className="w-3.5 h-3.5 text-slate-400" />}
                                         </div>
-                                        <div className="font-extrabold text-sm">${inst.amount}</div>
+                                        <div className="flex items-end justify-between gap-2">
+                                          <div>
+                                            <div className={`font-extrabold text-sm tabular-nums ${realPaid > 0 ? 'text-emerald-300' : 'text-slate-400'}`}>
+                                              {fmtUsd(realPaid)}
+                                            </div>
+                                            <div className="text-[10px] uppercase tracking-wide opacity-80">{paidLabel}</div>
+                                          </div>
+                                          <div className="text-right">
+                                            <div className="text-xs font-semibold tabular-nums text-slate-300">{fmtUsd(expectedAmount)}</div>
+                                            <div className="text-[10px] uppercase tracking-wide text-slate-500">Esperado</div>
+                                          </div>
+                                        </div>
+                                        {!inst.paid && pendingRow > 0 && (
+                                          <div className="text-[11px] text-slate-400 mt-1">
+                                            Saldo pendiente: <span className="font-semibold tabular-nums">{fmtUsd(pendingRow)}</span>
+                                          </div>
+                                        )}
                                         <div className="text-xs text-slate-400 mt-1">Vence: {inst.dueDate}</div>
                                         {inst.paid && (
                                           <div className="text-xs text-emerald-400 mt-1 truncate">
@@ -4161,7 +4162,8 @@ export default function CrediFluxApp() {
                                           </div>
                                         )}
                                       </div>
-                                    ))}
+                                      );
+                                    })}
                                   </div>
 
                                   {isCashLoan && cashCapitalPayments.length > 0 && (
@@ -7072,43 +7074,61 @@ export default function CrediFluxApp() {
         const loansById = (loans || []).reduce((acc, l) => { acc[l.id] = l; return acc; }, {});
         const fallbackBcv = Number(dolarRates?.oficial) || 0;
 
-        const historyRows = (payments || [])
-          .map((p) => {
-            const loan = loansById[p.loanId];
-            const usd = Number(p.amount) || 0;
-            const rate = Number(p.bcvRate) || fallbackBcv;
-            const bs = p.amountBs != null ? Number(p.amountBs) : (rate > 0 ? usd * rate : 0);
-            const dateObj = parseDateOnly(p.date) || parseDateOnly(p.createdAt);
-            const cuotaLabel = p.metadata?.cashPaymentType === 'capital'
-              ? 'Abono a capital'
-              : p.metadata?.cashPaymentType === 'interest_only'
-                ? 'Pago de intereses'
-                : p.installmentNumber === 'total' || p.installmentNumber === 'all'
-                  ? 'Pago total'
-                  : (p.installmentNumber != null ? `Cuota #${p.installmentNumber}` : 'Abono');
-            return { payment: p, loan, dateObj, usd, bs, rate, cuotaLabel };
-          })
-          .sort((a, b) => {
-            const ta = a.dateObj?.getTime() || 0;
-            const tb = b.dateObj?.getTime() || 0;
-            if (tb !== ta) return tb - ta;
-            return String(b.payment.createdAt || '').localeCompare(String(a.payment.createdAt || ''));
-          });
+        const toRow = (p) => {
+          const loan = loansById[p.loanId];
+          const usd = Number(p.amount) || 0;
+          const rate = Number(p.bcvRate) || fallbackBcv;
+          const bs = p.amountBs != null ? Number(p.amountBs) : (rate > 0 ? usd * rate : 0);
+          const dateObj = parseDateOnly(p.date) || parseDateOnly(p.createdAt);
+          const cuotaLabel = p.metadata?.cashPaymentType === 'capital'
+            ? 'Abono a capital'
+            : p.metadata?.cashPaymentType === 'interest_only'
+              ? 'Pago de intereses'
+              : p.installmentNumber === 'total' || p.installmentNumber === 'all'
+                ? 'Pago total'
+                : (p.installmentNumber != null ? `Cuota #${p.installmentNumber}` : 'Abono');
+          return { payment: p, loan, dateObj, usd, bs, rate, cuotaLabel };
+        };
+        const sortRows = (rows) => rows.sort((a, b) => {
+          const ta = a.dateObj?.getTime() || 0;
+          const tb = b.dateObj?.getTime() || 0;
+          if (tb !== ta) return tb - ta;
+          return String(b.payment.createdAt || '').localeCompare(String(a.payment.createdAt || ''));
+        });
 
+        const serverData = historyServer.data;
+        const serverPagination = serverData?.pagination;
         const term = debouncedHistorySearch.trim().toLowerCase();
-        const filteredRows = term
-          ? historyRows.filter(row =>
-              (row.payment.clientName || '').toLowerCase().includes(term)
-              || (row.loan?.productName || '').toLowerCase().includes(term)
-              || (row.payment.reference || '').toLowerCase().includes(term)
-              || (row.payment.method || '').toLowerCase().includes(term)
-              || (row.cuotaLabel || '').toLowerCase().includes(term)
-            )
-          : historyRows;
-        const historyPaging = historyPagingController.slice(filteredRows);
+        // Con paginación server-side el navegador no filtra ni corta: sólo pinta
+        // la página que devolvió el endpoint (búsqueda y ventana incluidas).
+        const historyRows = sortRows((serverData?.payments || payments || []).map(toRow));
+        const filteredRows = serverData
+          ? historyRows
+          : term
+            ? historyRows.filter(row =>
+                (row.payment.clientName || '').toLowerCase().includes(term)
+                || (row.loan?.productName || '').toLowerCase().includes(term)
+                || (row.payment.reference || '').toLowerCase().includes(term)
+                || (row.payment.method || '').toLowerCase().includes(term)
+                || (row.cuotaLabel || '').toLowerCase().includes(term)
+              )
+            : historyRows;
+        const historyPaging = serverPagination
+          ? {
+              items: filteredRows,
+              page: serverPagination.page,
+              setPage: (updater) => setHistoryServerPage(prev => (
+                typeof updater === 'function' ? updater(prev) : updater
+              )),
+              totalPages: serverPagination.totalPages,
+              total: serverPagination.total,
+              from: serverPagination.from,
+              to: serverPagination.to,
+            }
+          : historyPagingController.slice(filteredRows);
 
-        const totalUsd = filteredRows.reduce((sum, r) => sum + r.usd, 0);
-        const totalBs = filteredRows.reduce((sum, r) => sum + (Number.isFinite(r.bs) ? r.bs : 0), 0);
+        const totalUsd = serverData?.summary ? Number(serverData.summary.totalUsd) || 0 : filteredRows.reduce((sum, r) => sum + r.usd, 0);
+        const totalBs = serverData?.summary ? Number(serverData.summary.totalBs) || 0 : filteredRows.reduce((sum, r) => sum + (Number.isFinite(r.bs) ? r.bs : 0), 0);
 
         return (
           <div role="dialog" aria-modal="true" aria-label="Historial de pagos" tabIndex={-1} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
@@ -7131,15 +7151,33 @@ export default function CrediFluxApp() {
               <div className={`px-6 py-4 border-b ${settingsModalBorderCls} flex flex-col lg:flex-row lg:items-center justify-between gap-3`}>
                 <div className="relative w-full lg:w-80">
                   <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-                  <input type="text" value={historySearch} onChange={(e) => setHistorySearch(e.target.value)} placeholder="Buscar por cliente, producto, referencia o método..." className={`w-full pl-9 pr-8 py-2 rounded-xl border text-xs placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`} />
+                  <input type="text" value={historySearch} onChange={(e) => { setHistorySearch(e.target.value); setHistoryServerPage(1); }} placeholder="Buscar por cliente, producto, referencia o método..." className={`w-full pl-9 pr-8 py-2 rounded-xl border text-xs placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`} />
                   {historySearch ? (
-                    <button type="button" onClick={() => setHistorySearch('')} className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-white" title="Limpiar búsqueda">
+                    <button type="button" onClick={() => { setHistorySearch(''); setHistoryServerPage(1); }} className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-white" title="Limpiar búsqueda">
                       <X className="w-3.5 h-3.5" />
                     </button>
                   ) : null}
                 </div>
                 <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 font-semibold">{filteredRows.length} de {historyRows.length} pago(s)</span>
+                  <label className="flex items-center gap-1.5 text-slate-400">
+                    <span>Ventana</span>
+                    <select
+                      value={historyWindow}
+                      onChange={(e) => { setHistoryWindow(e.target.value); setHistoryServerPage(1); }}
+                      className={`px-2 py-1 rounded-lg border text-xs outline-none focus:border-emerald-500 ${themeDark ? 'bg-slate-900 border-slate-700 text-slate-200' : 'bg-white border-slate-300 text-slate-900'}`}
+                    >
+                      <option value="all">Todo el histórico</option>
+                      <option value="3">Últimos 3 meses</option>
+                      <option value="6">Últimos 6 meses</option>
+                      <option value="12">Último año</option>
+                      <option value="24">Últimos 2 años</option>
+                    </select>
+                  </label>
+                  <span className="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 font-semibold">
+                    {serverPagination
+                      ? `${serverPagination.total} pago(s)${historyServer.loading ? ' · cargando…' : ''}`
+                      : `${filteredRows.length} de ${historyRows.length} pago(s)`}
+                  </span>
                   <span className="px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-400 font-bold border border-emerald-500/20">Acumulado: ${totalUsd.toFixed(2)} USD</span>
                   <span className="px-2.5 py-1 rounded-lg bg-sky-500/10 text-sky-400 font-bold border border-sky-500/20">Bs {totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                 </div>
@@ -7194,7 +7232,23 @@ export default function CrediFluxApp() {
                       </tr>
                     ))}
 
-                    {filteredRows.length === 0 && (
+                    {historyServer.loading && filteredRows.length === 0 && (
+                      <tr>
+                        <td colSpan={8} className="py-12 px-4 text-center">
+                          <div className="text-xs font-semibold text-slate-300">Cargando historial…</div>
+                        </td>
+                      </tr>
+                    )}
+
+                    {historyServer.error && (
+                      <tr>
+                        <td colSpan={8} className="py-3 px-4 text-center">
+                          <div className="text-xs font-semibold text-amber-400">No se pudo paginar en el servidor; se muestra el historial cargado en memoria.</div>
+                        </td>
+                      </tr>
+                    )}
+
+                    {!historyServer.loading && filteredRows.length === 0 && (
                       <tr>
                         <td colSpan={8} className="py-12 px-4 text-center">
                           <div className="text-xs font-semibold text-slate-300">{term ? 'No hay pagos que coincidan con la búsqueda.' : 'Aún no hay pagos registrados en el historial.'}</div>

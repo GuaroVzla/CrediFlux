@@ -5,5 +5,5 @@ export {
   getRequestUser,
   canAccessRecord,
 } from '@/shared/lib/db.js';
-export { getStateForRequest, saveStateForRequest } from '@/server/persistence/supabase-store';
+export { getStateForRequest, getPartialStateForRequest, getPaymentReportsForRequest, saveStateForRequest } from '@/server/persistence/supabase-store';
 export { buildPaymentsBody, normalizeDashboardState } from '@/server/dashboard/builders';

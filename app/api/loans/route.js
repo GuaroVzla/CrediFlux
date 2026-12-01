@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import {
   computeLoanStatus, normalizeDni, checkWritePermission, getRequestUser, canAccessRecord,
-  getStateForRequest, saveStateForRequest, buildLoansBody, normalizeDashboardState,
+  getStateForRequest, getPartialStateForRequest, saveStateForRequest, buildLoansBody, normalizeDashboardState,
   computeLoanPlan, getLoanItems, applyLoanEdit,
 } from '@/modules/loans/service';
 
@@ -80,7 +80,8 @@ function prepareState(db) {
 
 export async function GET(request) {
   try {
-    const db = await getStateForRequest(request);
+    // buildLoansBody consume loans + cronograma + coste de productos.
+    const db = await getPartialStateForRequest(request, ['loans', 'installments', 'products']);
     normalizeDashboardState(db);
     const user = getRequestUser(request, db);
     if (!user) {

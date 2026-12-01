@@ -4,6 +4,6 @@ export {
   getRequestUser,
   canAccessRecord,
 } from '@/shared/lib/db.js';
-export { getStateForRequest, saveStateForRequest } from '@/server/persistence/supabase-store';
+export { getStateForRequest, getPartialStateForRequest, saveStateForRequest } from '@/server/persistence/supabase-store';
 export { buildProductsBody, normalizeDashboardState } from '@/server/dashboard/builders';
 export { getProductMargin, getAutoSalePrice } from '@/modules/products/pricing.js';

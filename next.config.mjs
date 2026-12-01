@@ -25,6 +25,31 @@ const OCR_INCLUDES = Object.fromEntries(
 const nextConfig = {
   // distDir: '.next-run',
 
+  // Oculta la firma del framework en las respuestas HTTP.
+  poweredByHeader: false,
+
+  // Cabeceras de endurecimiento básico. No se incluye CSP aquí porque la app
+  // usa estilos inline, workers de OCR y orígenes de Supabase/BCV; una política
+  // mal calibrada rompería el runtime y debe probarse aparte antes de activarse.
+  async headers() {
+    return [
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+          { key: 'X-DNS-Prefetch-Control', value: 'on' },
+          { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
+          {
+            key: 'Strict-Transport-Security',
+            value: 'max-age=63072000; includeSubDomains; preload',
+          },
+        ],
+      },
+    ];
+  },
+
   // Redirección de rutas de acceso al dashboard / pantalla de login en la raíz
   async redirects() {
     return [

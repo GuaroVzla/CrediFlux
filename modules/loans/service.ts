@@ -6,7 +6,7 @@ export {
   getRequestUser,
   canAccessRecord,
 } from '@/shared/lib/db.js';
-export { getStateForRequest, saveStateForRequest } from '@/server/persistence/supabase-store';
+export { getStateForRequest, getPartialStateForRequest, saveStateForRequest } from '@/server/persistence/supabase-store';
 export { buildLoansBody, normalizeDashboardState } from '@/server/dashboard/builders';
 export { computeLoanPlan, getLoanItems } from './plan';
 export { applyLoanEdit } from './update';

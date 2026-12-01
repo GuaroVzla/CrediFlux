@@ -26,6 +26,7 @@ vi.mock('@/modules/payments/service', () => ({
   getRequestUser: mocks.getRequestUser,
   canAccessRecord: mocks.canAccessRecord,
   getStateForRequest: mocks.getStateForRequest,
+  getPartialStateForRequest: mocks.getStateForRequest,
   saveStateForRequest: mocks.saveStateForRequest,
   buildPaymentsBody: mocks.buildPaymentsBody,
   normalizeDashboardState: mocks.normalizeDashboardState,
@@ -33,7 +34,7 @@ vi.mock('@/modules/payments/service', () => ({
 
 vi.mock('@/modules/loans/apply', () => ({ applyLoanPayment: mocks.applyLoanPayment }))
 
-import { DELETE, POST } from './route'
+import { DELETE, GET, POST } from './route'
 
 const user = { id: 'usr_1', role: 'user' }
 
@@ -72,6 +73,73 @@ function postRequest(body: unknown) {
 function deleteRequest(id: string) {
   return new Request(`http://localhost/api/payments?id=${id}`, { method: 'DELETE' }) as any
 }
+
+function getRequest(query = '') {
+  return new Request(`http://localhost/api/payments${query}`, {
+    method: 'GET',
+    headers: { 'x-user-id': 'usr_1' },
+  }) as any
+}
+
+function makeHistoryDb() {
+  return {
+    loans: [
+      { id: 'ln_a', clientName: 'Ana', productName: 'Laptop' },
+      { id: 'ln_b', clientName: 'Beto', productName: 'Teléfono' },
+    ],
+    payments: [
+      { id: 'pay_1', loanId: 'ln_a', clientName: 'Ana', amount: 100, date: '2026-12-10', reference: 'A-1', method: 'Pago móvil', amountBs: 1000 },
+      { id: 'pay_2', loanId: 'ln_b', clientName: 'Beto', amount: 50, date: '2026-11-05', reference: 'B-1', method: 'Efectivo' },
+      { id: 'pay_3', loanId: 'ln_a', clientName: 'Ana', amount: 25, date: '2026-10-01', reference: 'A-2', method: 'Transferencia' },
+    ],
+  }
+}
+
+describe('GET /api/payments', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.getRequestUser.mockReturnValue(user)
+    mocks.getStateForRequest.mockResolvedValue(makeHistoryDb())
+    mocks.buildPaymentsBody.mockImplementation((db: any) => ({ success: true, payments: db.payments }))
+  })
+
+  it('sin parámetros conserva el contrato completo', async () => {
+    const res: any = await GET(getRequest())
+    const body = await res.json()
+
+    expect(body.success).toBe(true)
+    expect(body.payments).toHaveLength(3)
+    expect(body.pagination).toBeUndefined()
+  })
+
+  it('pagina en el servidor y devuelve totales del filtro', async () => {
+    const res: any = await GET(getRequest('?page=2&pageSize=1'))
+    const body = await res.json()
+
+    expect(body.payments.map((p: any) => p.id)).toEqual(['pay_2'])
+    expect(body.pagination).toMatchObject({ page: 2, pageSize: 1, total: 3, totalPages: 3, from: 2, to: 2 })
+    expect(body.summary).toMatchObject({ count: 3, totalUsd: 175 })
+  })
+
+  it('busca por cliente y por producto del financiamiento', async () => {
+    const byClient: any = await GET(getRequest('?search=beto&page=1&pageSize=10'))
+    const clientBody = await byClient.json()
+    expect(clientBody.payments.map((p: any) => p.id)).toEqual(['pay_2'])
+
+    const byProduct: any = await GET(getRequest('?search=laptop&page=1&pageSize=10'))
+    const productBody = await byProduct.json()
+    expect(productBody.payments.map((p: any) => p.id)).toEqual(['pay_1', 'pay_3'])
+  })
+
+  it('aplica la ventana temporal desde/hasta', async () => {
+    const res: any = await GET(getRequest('?from=2026-11-01&to=2026-11-30&page=1&pageSize=10'))
+    const body = await res.json()
+
+    expect(body.payments.map((p: any) => p.id)).toEqual(['pay_2'])
+    expect(body.summary.count).toBe(1)
+    expect(body.pagination.total).toBe(1)
+  })
+})
 
 describe('POST /api/payments', () => {
   beforeEach(() => {

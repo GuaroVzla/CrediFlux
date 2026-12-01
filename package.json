@@ -24,8 +24,11 @@
     "stress:cleanup": "node scripts/seed-stress-controlled.mjs --cleanup",
     "stress:repair": "node scripts/seed-stress-controlled.mjs --repair",
     "test": "vitest run",
+    "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "test:e2e:install": "playwright install chromium"
+    "test:e2e:install": "playwright install chromium",
+    "typecheck": "tsc --noEmit",
+    "verify": "npm run typecheck && npm test && npm run build"
   },
   "keywords": [],
   "author": "",
@@ -64,6 +67,7 @@
   "overrides": {
     "effect": "3.22.5",
     "deepmerge-ts": "8.0.2",
+    "cross-spawn": "7.1.2",
     "zod": "$zod"
   }
 }

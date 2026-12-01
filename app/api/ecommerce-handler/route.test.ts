@@ -91,6 +91,12 @@ vi.mock('@/server/persistence/supabase-store', () => ({
     settings: { aiProvider: 'tesseract' },
     receiptPatterns: [{ id: 'pat-sesion', bankName: 'Banco del Usuario', isActive: true }],
   }),
+  getPartialStateForRequest: async () => ({
+    ecommerce: [],
+    users: [scope.user],
+    settings: { aiProvider: 'tesseract' },
+    receiptPatterns: [{ id: 'pat-sesion', bankName: 'Banco del Usuario', isActive: true }],
+  }),
   saveStateForRequest: async () => { scope.saveCount += 1; return true },
   persistenceInfo: () => ({ mode: 'test' }),
 }))

@@ -26,6 +26,7 @@ vi.mock('@/modules/products/service', async (importOriginal) => {
   return {
     ...actual,
     getStateForRequest: mocks.getStateForRequest,
+    getPartialStateForRequest: mocks.getStateForRequest,
     saveStateForRequest: mocks.saveStateForRequest,
     checkWritePermission: mocks.checkWritePermission,
     getRequestUser: mocks.getRequestUser,

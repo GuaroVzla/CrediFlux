@@ -9,12 +9,13 @@ import {
 } from '@/shared/lib/contact-masks.js';
 import {
   computeLoanStatus, normalizeDni, checkWritePermission, getRequestUser, canAccessRecord,
-  getStateForRequest, saveStateForRequest, buildClientsBody, normalizeDashboardState,
+  getStateForRequest, getPartialStateForRequest, saveStateForRequest, buildClientsBody, normalizeDashboardState,
 } from '@/modules/clients/service';
 
 export async function GET(request) {
   try {
-    const db = await getStateForRequest(request);
+    // Sólo las tablas que consume buildClientsBody.
+    const db = await getPartialStateForRequest(request, ['settings', 'clients', 'loans', 'installments', 'blacklist']);
     normalizeDashboardState(db);
     const user = getRequestUser(request, db);
     if (!user) {

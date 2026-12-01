@@ -1,12 +1,12 @@
 import { NextResponse } from 'next/server';
 import {
   checkWritePermission, getRequestUser, canAccessRecord,
-  getStateForRequest, saveStateForRequest, buildProductsBody, normalizeDashboardState,
+  getStateForRequest, getPartialStateForRequest, saveStateForRequest, buildProductsBody, normalizeDashboardState,
 } from '@/modules/products/service';
 
 export async function GET(request) {
   try {
-    const db = await getStateForRequest(request);
+    const db = await getPartialStateForRequest(request, ['products']);
     normalizeDashboardState(db);
     const user = getRequestUser(request, db);
     if (!user) {

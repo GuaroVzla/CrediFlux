@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   getStateForRequest: vi.fn(),
+  getPaymentReportsForRequest: vi.fn(),
   normalizeDashboardState: vi.fn(),
   getRequestUser: vi.fn(),
   checkWritePermission: vi.fn(),
@@ -25,6 +26,7 @@ vi.mock('next/server', () => ({
 
 vi.mock('@/modules/payments/service', () => ({
   getStateForRequest: mocks.getStateForRequest,
+  getPaymentReportsForRequest: mocks.getPaymentReportsForRequest,
   normalizeDashboardState: mocks.normalizeDashboardState,
   getRequestUser: mocks.getRequestUser,
   checkWritePermission: mocks.checkWritePermission,
@@ -71,6 +73,7 @@ describe('/api/payment-reports', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.getStateForRequest.mockResolvedValue(makeDb())
+    mocks.getPaymentReportsForRequest.mockResolvedValue(makeDb())
     mocks.normalizeDashboardState.mockReturnValue(undefined)
     mocks.getRequestUser.mockReturnValue({ id: 'usr_1', role: 'user' })
     mocks.checkWritePermission.mockReturnValue({ allowed: true, user: { id: 'usr_1', role: 'user' } })
@@ -87,12 +90,15 @@ describe('/api/payment-reports', () => {
     })
   })
 
-  it('lista los reportes con el comprobante firmado', async () => {
+  it('lista los reportes con el comprobante firmado usando la lectura acotada', async () => {
     const res: any = await GET(new Request('http://localhost/api/payment-reports'))
     const body = await res.json()
     expect(res.status).toBe(200)
     expect(body.paymentReports).toHaveLength(1)
     expect(body.paymentReports[0].receiptUrl).toBe('signed:supabase://receipts/usr_1/payment-reports/x.png')
+    // El sondeo no debe leer las 16 tablas del estado completo.
+    expect(mocks.getPaymentReportsForRequest).toHaveBeenCalledTimes(1)
+    expect(mocks.getStateForRequest).not.toHaveBeenCalled()
   })
 
   it('rechaza un reporte sin registrar el pago', async () => {

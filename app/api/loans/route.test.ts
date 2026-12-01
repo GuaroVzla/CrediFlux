@@ -24,6 +24,7 @@ vi.mock('@/modules/loans/service', async (importOriginal) => {
   return {
     ...actual,
     getStateForRequest: mocks.getStateForRequest,
+    getPartialStateForRequest: mocks.getStateForRequest,
     checkWritePermission: mocks.checkWritePermission,
     getRequestUser: mocks.getRequestUser,
     applyLoanEdit: mocks.applyLoanEdit,

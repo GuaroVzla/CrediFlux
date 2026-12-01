@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import {
   computeLoanStatus, checkWritePermission, getRequestUser, canAccessRecord,
-  getStateForRequest, saveStateForRequest, buildPaymentsBody, normalizeDashboardState,
+  getStateForRequest, getPartialStateForRequest, saveStateForRequest, buildPaymentsBody, normalizeDashboardState,
 } from '@/modules/payments/service';
 import {
   computeAbono,
@@ -14,15 +14,114 @@ import { computeInstallmentPayment } from '@/modules/loans/installment';
 import { computeLoanProgress } from '@/modules/loans/progress';
 import { applyLoanPayment } from '@/modules/loans/apply';
 
+function positiveInt(value, fallback) {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 ? n : fallback;
+}
+
+/** Fecha ISO (YYYY-MM-DD) de hace N meses, usada por la ventana temporal. */
+function monthsAgoIso(months) {
+  const d = new Date();
+  d.setMonth(d.getMonth() - months);
+  return d.toISOString().slice(0, 10);
+}
+
+function paymentDate(payment) {
+  return String(payment?.date || payment?.createdAt || '').slice(0, 10);
+}
+
+/**
+ * GET /api/payments
+ *
+ * Sin parámetros devuelve todos los pagos (contrato histórico). Con `page` o
+ * `pageSize` pagina en el servidor y añade `pagination` y `summary`; además
+ * acepta `search` y una ventana temporal (`months`, o `from`/`to`) para que el
+ * historial no dependa de cargar todo el histórico en el navegador.
+ */
 export async function GET(request) {
   try {
-    const db = await getStateForRequest(request);
+    // `loans` sólo se usa para buscar por producto; los pagos no cambian.
+    const db = await getPartialStateForRequest(request, ['payments', 'loans']);
     normalizeDashboardState(db);
     const user = getRequestUser(request, db);
     if (!user) {
       return NextResponse.json({ success: false, error: 'No autenticado' }, { status: 401 });
     }
-    return NextResponse.json(buildPaymentsBody(db, user));
+
+    const body = buildPaymentsBody(db, user);
+    const { searchParams } = new URL(request.url);
+    const pageParam = searchParams.get('page');
+    const pageSizeParam = searchParams.get('pageSize');
+    const search = (searchParams.get('search') || '').trim().toLowerCase();
+    const months = positiveInt(searchParams.get('months'), 0);
+    const from = searchParams.get('from') || (months ? monthsAgoIso(months) : '');
+    const to = searchParams.get('to') || '';
+    const paginated = pageParam !== null || pageSizeParam !== null;
+
+    if (!paginated && !search && !from && !to) {
+      return NextResponse.json(body);
+    }
+
+    const loansById = (db.loans || []).reduce((acc, loan) => {
+      if (loan?.id != null) acc[loan.id] = loan;
+      return acc;
+    }, {});
+
+    const filtered = (body.payments || []).filter((payment) => {
+      const date = paymentDate(payment);
+      if (from && date && date < from) return false;
+      if (to && date && date > to) return false;
+      if (!search) return true;
+      const loan = loansById[payment.loanId];
+      const haystack = [
+        payment.clientName,
+        payment.reference,
+        payment.method,
+        payment.notes,
+        payment.installmentNumber,
+        loan?.productName,
+        loan?.clientName,
+      ].filter(Boolean).join(' ').toLowerCase();
+      return haystack.includes(search);
+    });
+
+    const totalUsd = filtered.reduce((sum, payment) => sum + (Number(payment.amount) || 0), 0);
+    const totalBs = filtered.reduce((sum, payment) => {
+      if (payment.amountBs != null) return sum + (Number(payment.amountBs) || 0);
+      const rate = Number(payment.bcvRate ?? payment.metadata?.bcvRate) || 0;
+      return sum + (rate > 0 ? (Number(payment.amount) || 0) * rate : 0);
+    }, 0);
+    const total = filtered.length;
+    const summary = {
+      count: total,
+      totalUsd: Number(totalUsd.toFixed(2)),
+      totalBs: Number(totalBs.toFixed(2)),
+    };
+
+    if (!paginated) {
+      // Búsqueda o ventana sin paginación: se devuelve todo el subconjunto.
+      return NextResponse.json({ ...body, payments: filtered, summary });
+    }
+
+    const page = positiveInt(pageParam, 1);
+    const pageSize = Math.min(positiveInt(pageSizeParam, 50), 200);
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const safePage = Math.min(page, totalPages);
+    const offset = (safePage - 1) * pageSize;
+
+    return NextResponse.json({
+      ...body,
+      payments: filtered.slice(offset, offset + pageSize),
+      summary,
+      pagination: {
+        page: safePage,
+        pageSize,
+        total,
+        totalPages,
+        from: total === 0 ? 0 : offset + 1,
+        to: Math.min(offset + pageSize, total),
+      },
+    });
   } catch (error) {
     console.error('Payments GET error:', error);
     return NextResponse.json({ success: false, error: 'Error al obtener pagos' }, { status: 500 });
