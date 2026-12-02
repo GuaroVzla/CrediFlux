@@ -9,7 +9,8 @@ import {
 describe('modules/products/pricing', () => {
   it('calcula el precio de venta final por cuota a partir del costo base y porcentaje', () => {
     expect(computeInstallmentSalePrice(100, 10)).toBe(110);
-    expect(computeInstallmentSalePrice(650, 15)).toBe(747.5);
+    expect(computeInstallmentSalePrice(650, 15)).toBe(750);
+    expect(computeInstallmentSalePrice(225.7, 15)).toBe(260);
     expect(computeInstallmentSalePrice('200', '12.5')).toBe(225);
   });
 

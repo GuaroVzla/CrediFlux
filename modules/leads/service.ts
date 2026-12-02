@@ -13,5 +13,5 @@ export {
   buildClientsBody,
   normalizeDashboardState,
 } from '@/server/dashboard/builders';
-export { getPublicLeadCatalog, insertPublicLead } from '@/server/leads/public-store';
+export { getPublicLeadCatalog, insertPublicLead, lookupPublicClientByDni } from '@/server/leads/public-store';
 export { validateLeadRequest, computeLeadEstimate, activePlans } from '@/modules/leads/lead-request';

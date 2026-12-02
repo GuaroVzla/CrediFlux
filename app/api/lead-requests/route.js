@@ -8,6 +8,7 @@ import {
   getRequestUser,
   getStateForRequest,
   insertPublicLead,
+  lookupPublicClientByDni,
   normalizeDashboardState,
   normalizeDni,
   saveStateForRequest,
@@ -38,6 +39,20 @@ function publicErrorResponse(error, fallback) {
 export async function GET(request) {
   try {
     const ownerId = requireLeadLinkOwner(refFromRequest(request));
+    const url = new URL(request?.url || 'http://localhost');
+    const lookupDni = url.searchParams.get('lookupDni');
+    if (lookupDni) {
+      const client = await lookupPublicClientByDni({ ownerId, dni: lookupDni });
+      if (!client) {
+        return NextResponse.json({ success: true, found: false });
+      }
+      return NextResponse.json({
+        success: true,
+        found: true,
+        client,
+      });
+    }
+
     const { products } = await getPublicLeadCatalog({ ownerId });
     return NextResponse.json({
       success: true,

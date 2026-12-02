@@ -1,7 +1,8 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { fmtUsd } from '@/shared/lib/format';
+import { computeInstallmentSalePrice } from '@/modules/products/pricing.js';
 import {
   DNI_ERROR,
   PHONE_ERROR,
@@ -42,6 +43,33 @@ export default function LeadForm({ products, refToken = '' }: Props) {
   const [error, setError] = useState('');
   const [sent, setSent] = useState<{ leadId: string; message: string } | null>(null);
 
+  useEffect(() => {
+    const digits = form.dni.replace(/\D/g, '');
+    if (digits.length < 7) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({ lookupDni: form.dni });
+        if (refToken) params.set('ref', refToken);
+        const res = await fetch(`/api/lead-requests?${params.toString()}`);
+        const data = await res.json().catch(() => null);
+        if (cancelled || !data?.success || !data?.found || !data?.client) return;
+        setForm((prev) => ({
+          ...prev,
+          name: data.client.name || prev.name,
+          phone: data.client.phone ? formatPhone(data.client.phone) : prev.phone,
+          address: data.client.address || prev.address,
+        }));
+      } catch {
+        // Ignora errores transitorios de red en autocompletado
+      }
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [form.dni, refToken]);
+
   const product = useMemo(
     () => products.find((p) => p.id === form.productId) || null,
     [products, form.productId]
@@ -62,7 +90,9 @@ export default function LeadForm({ products, refToken = '' }: Props) {
   // DINERO: la tasa es por período, por eso el interés por cuota se multiplica
   // por el número de cuotas. Productos: la tasa se aplica una sola vez.
   const interestPerInstallment = round2(principal * (rate / 100));
-  const interestAmount = round2(interestPerInstallment * (isCash ? count : 1));
+  const interestAmount = !isCash && rate > 0
+    ? round2(Math.max(0, computeInstallmentSalePrice(principal, rate) - principal))
+    : round2(interestPerInstallment * (isCash ? count : 1));
   const rawDown = Number(form.downPayment);
   const down = Number.isFinite(rawDown) && rawDown > 0 ? Math.min(rawDown, principal) : 0;
   const total = round2(principal + interestAmount - down);
@@ -202,11 +232,11 @@ export default function LeadForm({ products, refToken = '' }: Props) {
       <section className={section}>
         <h2 className={heading}>Datos del solicitante</h2>
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className={label}>Nombre completo *
-            <input className={field} value={form.name} onChange={(e) => patch('name', e.target.value)} required autoComplete="name" placeholder="Nombre y apellidos" />
-          </label>
           <label className={label}>Cédula *
             <input className={field} value={form.dni} onChange={(e) => patch('dni', formatDni(e.target.value))} required inputMode="numeric" maxLength={12} placeholder="V-19.123.456" />
+          </label>
+          <label className={label}>Nombre completo *
+            <input className={field} value={form.name} onChange={(e) => patch('name', e.target.value)} required autoComplete="name" placeholder="Nombre y apellidos" />
           </label>
           <label className={label}>Teléfono *
             <input className={field} type="tel" value={form.phone} onChange={(e) => patch('phone', formatPhone(e.target.value))} required inputMode="numeric" maxLength={12} autoComplete="tel" placeholder="0412-1234567" />
@@ -235,7 +265,7 @@ export default function LeadForm({ products, refToken = '' }: Props) {
             }} required>
               {products.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} — {p.isCash ? 'Monto libre' : `${fmtUsd(p.costPrice)} (stock ${p.stock})`}
+                  {p.isCash ? `${p.name} — Monto libre` : p.name}
                 </option>
               ))}
             </select>
@@ -248,7 +278,9 @@ export default function LeadForm({ products, refToken = '' }: Props) {
           <label className={label}>Cantidad de cuotas *
             <select className={field} value={form.installmentCount || (plans[0]?.cuotas ?? '')} onChange={(e) => patch('installmentCount', e.target.value)} required>
               {plans.map((p) => (
-                <option key={p.cuotas} value={p.cuotas}>{p.cuotas} cuotas • {p.rate}% de interés</option>
+                <option key={p.cuotas} value={p.cuotas}>
+                  {isCash ? `${p.cuotas} cuotas • ${p.rate}% de interés` : `${p.cuotas} cuotas`}
+                </option>
               ))}
             </select>
           </label>
@@ -272,22 +304,18 @@ export default function LeadForm({ products, refToken = '' }: Props) {
               </>
             ) : (
               <>
-                <div className="flex items-baseline justify-between gap-4"><dt className="text-slate-400">Monto del producto</dt><dd className="text-right font-semibold tabular-nums text-slate-100">{fmtUsd(principal)}</dd></div>
-                <div className="flex items-baseline justify-between gap-4"><dt className="text-slate-400">Interés ({rate}%)</dt><dd className="text-right font-semibold tabular-nums text-amber-300">{fmtUsd(interestAmount)}</dd></div>
+                <div className="flex items-baseline justify-between gap-4"><dt className="text-slate-400">Monto del producto</dt><dd className="text-right font-semibold tabular-nums text-slate-100">{fmtUsd(principal + interestAmount)}</dd></div>
+                <div className="flex items-baseline justify-between gap-4"><dt className="text-slate-400">Monto a pagar por cuota</dt><dd className="text-right font-semibold tabular-nums text-amber-300">{fmtUsd(count > 0 ? total / count : total)}</dd></div>
               </>
             )}
             {down > 0 && <div className="flex items-baseline justify-between gap-4"><dt className="text-slate-400">Abono inicial</dt><dd className="text-right font-semibold tabular-nums text-slate-100">-{fmtUsd(down)}</dd></div>}
-            <div className="mt-2 flex items-baseline justify-between gap-4 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-3 sm:px-4">
-              <dt className="text-xs font-semibold text-slate-200 sm:text-sm">{isCash ? 'Total a pagar (Capital + Intereses)' : 'Monto de las cuotas'}</dt>
-              <dd className="text-lg font-bold tabular-nums text-emerald-300 sm:text-xl">{fmtUsd(total)}</dd>
-            </div>
+            {isCash && (
+              <div className="mt-2 flex items-baseline justify-between gap-4 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-3 sm:px-4">
+                <dt className="text-xs font-semibold text-slate-200 sm:text-sm">Total a pagar (Capital + Intereses)</dt>
+                <dd className="text-lg font-bold tabular-nums text-emerald-300 sm:text-xl">{fmtUsd(total)}</dd>
+              </div>
+            )}
           </dl>
-          <div className="mt-4 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] p-3 text-[11px] leading-relaxed sm:text-xs">
-            <p className="font-semibold text-amber-200">{PAYMENT_NOTICE}</p>
-            <p className="mt-1 text-slate-400">
-              Tu solicitud quedará sujeta a aprobación. Al aprobarla, el administrador define la frecuencia de pago y la fecha de inicio; con esos datos se calculan las fechas de vencimiento de cada cuota.
-            </p>
-          </div>
         </div>
       </section>
 

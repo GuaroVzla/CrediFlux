@@ -1,3 +1,5 @@
+import { computeInstallmentSalePrice } from '@/modules/products/pricing.js';
+
 /**
  * Reglas puras de las solicitudes públicas de financiamiento.
  *
@@ -107,7 +109,9 @@ export function computeLeadEstimate(
 
   const interestRate = plan.rate;
   const interestPerInstallment = round2(principal * (interestRate / 100));
-  const interestAmount = round2(interestPerInstallment * (cash ? count : 1));
+  const interestAmount = !cash && interestRate > 0
+    ? round2(Math.max(0, computeInstallmentSalePrice(principal, interestRate) - principal))
+    : round2(interestPerInstallment * (cash ? count : 1));
   const totalAmount = round2(principal + interestAmount - down);
   return {
     quantity: qty,

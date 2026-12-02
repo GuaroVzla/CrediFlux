@@ -267,6 +267,7 @@ export default function CrediFluxApp() {
   const [clientModal, setClientModal] = useState({ open: false, data: null });
   const [productModal, setProductModal] = useState({ open: false, data: null });
   const [productFormCost, setProductFormCost] = useState('');
+  const [productFormIsUsdt, setProductFormIsUsdt] = useState(false);
   const [productFormIsCash, setProductFormIsCash] = useState(false);
   const [productFormIsActive, setProductFormIsActive] = useState(true);
   const [productFormRates, setProductFormRates] = useState({ '2': '0', '3': '0', '4': '0', '5': '0', '6': '0' });
@@ -274,6 +275,7 @@ export default function CrediFluxApp() {
   useEffect(() => {
     if (!productModal.open) return;
     setProductFormCost(productModal.data?.costPrice != null ? String(productModal.data.costPrice) : '');
+    setProductFormIsUsdt(false);
     // La bandera persistida es la fuente única; `isCashProduct` sólo contempla
     // productos legacy donde el efectivo se deducía del nombre o la categoría.
     setProductFormIsCash(isCashProduct(productModal.data));
@@ -7773,7 +7775,9 @@ export default function CrediFluxApp() {
         // total es capital × tasa × número de cuotas (sin incluir el capital).
         const interesMonto = interestMode === 'fixed'
           ? fixedInterest
-          : base * (rate / 100) * (isCashDraft ? installmentCountNum : 1);
+          : !isCashDraft && rate > 0
+            ? Math.max(0, computeInstallmentSalePrice(base, rate) - base)
+            : base * (rate / 100) * (isCashDraft ? installmentCountNum : 1);
         const totalAPagar = Math.max(0, base + interesMonto - down);
         const paidCount = (draft.installments || []).filter(i => i.paid).length;
         // Los abonos confirmados son inmutables y se leen de `payments`.
@@ -8376,10 +8380,17 @@ export default function CrediFluxApp() {
                     installmentRates[String(c)] = Number(rateVal.toFixed(2));
                   }
                 }
+                const rawCostNum = Number(productFormCost);
+                const bcvDayRate = Number(dolarRates?.oficial) || 0;
+                const p2pSysRate = Number(dolarRates?.p2pAverage) || 0;
+                const effectiveCostPrice =
+                  productFormIsUsdt && rawCostNum > 0 && bcvDayRate > 0 && p2pSysRate > 0
+                    ? Number(((rawCostNum * p2pSysRate) / bcvDayRate).toFixed(2))
+                    : fd.get('costPrice');
                 const payload = {
                   id: productModal.data?.id,
                   name: fd.get('name'),
-                  costPrice: fd.get('costPrice'),
+                  costPrice: effectiveCostPrice,
                   stock: fd.get('stock'),
                   isCash: productFormIsCash,
                   isActive: productFormIsActive,
@@ -8421,20 +8432,52 @@ export default function CrediFluxApp() {
                 />
               </div>
 
-              <div>
-                <label className="block text-slate-300 font-semibold mb-1">
-                  {productFormIsCash ? 'Monto base sugerido ($) (opcional)' : 'Costo Adquisición ($) *'}
-                </label>
-                <input
-                  type="number"
-                  step="any"
-                  name="costPrice"
-                  required={!productFormIsCash}
-                  value={productFormCost}
-                  onChange={(e) => setProductFormCost(e.target.value)}
-                  placeholder="650"
-                  className={`w-full px-3 py-2 rounded-xl border font-bold ${settingsFieldTheme}`}
-                />
+              <div className="space-y-2">
+                <div className="flex items-end gap-3">
+                  <div className="flex-1">
+                    <label className="block text-slate-300 font-semibold mb-1">
+                      {productFormIsCash ? 'Monto base sugerido ($) (opcional)' : 'Costo (BCV) *'}
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      name="costPrice"
+                      required={!productFormIsCash}
+                      value={productFormCost}
+                      onChange={(e) => setProductFormCost(e.target.value)}
+                      placeholder="650"
+                      className={`w-full px-3 py-2 rounded-xl border font-bold ${settingsFieldTheme}`}
+                    />
+                  </div>
+                  <label className="flex items-center gap-2 pb-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={productFormIsUsdt}
+                      onChange={(e) => setProductFormIsUsdt(e.target.checked)}
+                      className="sr-only peer"
+                    />
+                    <div className="w-9 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:bg-emerald-500 relative transition-colors after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4" />
+                    <span className="text-xs font-semibold text-slate-300 whitespace-nowrap">Compra (USDT)</span>
+                  </label>
+                </div>
+
+                {productFormIsUsdt && (
+                  <div>
+                    <label className="block text-slate-300 font-semibold mb-1">
+                      Costo real (BCV)
+                    </label>
+                    <input
+                      type="text"
+                      readOnly
+                      value={
+                        Number(productFormCost) > 0 && Number(dolarRates?.oficial) > 0 && Number(dolarRates?.p2pAverage) > 0
+                          ? ((Number(productFormCost) * Number(dolarRates.p2pAverage)) / Number(dolarRates.oficial)).toFixed(2)
+                          : '—'
+                      }
+                      className={`w-full px-3 py-2 rounded-xl border font-bold opacity-80 cursor-not-allowed ${settingsFieldTheme}`}
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3 py-2.5">
@@ -8519,7 +8562,11 @@ export default function CrediFluxApp() {
                 <div className="grid grid-cols-5 gap-2">
                   {PRODUCT_INSTALLMENT_TERMS.map((cuotas) => {
                     const rateValue = productFormRates[String(cuotas)] ?? '';
-                    const previewPrice = computeInstallmentSalePrice(productFormCost, rateValue);
+                    const effectivePreviewCost =
+                      productFormIsUsdt && Number(productFormCost) > 0 && Number(dolarRates?.oficial) > 0 && Number(dolarRates?.p2pAverage) > 0
+                        ? (Number(productFormCost) * Number(dolarRates.p2pAverage)) / Number(dolarRates.oficial)
+                        : productFormCost;
+                    const previewPrice = computeInstallmentSalePrice(effectivePreviewCost, rateValue);
                     return (
                       <div key={cuotas}>
                         <label className="block text-[10px] text-slate-400 font-semibold mb-1 text-center">

@@ -47,10 +47,9 @@ describe('LeadForm', () => {
     expect(screen.getByLabelText(/Cédula/)).toBeInTheDocument()
     expect(screen.getByLabelText(/Teléfono/)).toBeInTheDocument()
     expect(screen.getByLabelText(/Dirección/)).toBeInTheDocument()
-    expect(screen.getByRole('option', { name: /4 cuotas • 20% de interés/ })).toBeInTheDocument()
-    expect(screen.getByText(PAYMENT_NOTICE)).toBeInTheDocument()
-    expect(screen.getByText(/subjecta a aprobación|sujeta a aprobación/)).toBeInTheDocument()
-    expect(screen.getByText('$1,000.00')).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: '4 cuotas' })).toBeInTheDocument()
+    expect(screen.getAllByText('$1,100.00').length).toBeGreaterThan(0)
+    expect(screen.getByText('$550.00')).toBeInTheDocument()
   })
 
   it('calcula el resumen con interés y abono inicial', () => {
@@ -59,9 +58,9 @@ describe('LeadForm', () => {
     fireEvent.change(screen.getByLabelText(/Cantidad de cuotas/), { target: { value: '4' } })
     fireEvent.change(screen.getByLabelText(/Abono inicial/), { target: { value: '200' } })
 
-    // Principal + 20% interés - abono = $1,000.00; el interés es $200.00
-    expect(screen.getAllByText('$1,000.00').length).toBeGreaterThan(1)
-    expect(screen.getByText('$200.00')).toBeInTheDocument()
+    // Precio de venta = $1,200.00; abono = -$200.00; total = $1,000.00; cuota = $250.00
+    expect(screen.getByText('$1,200.00')).toBeInTheDocument()
+    expect(screen.getByText('$250.00')).toBeInTheDocument()
     expect(screen.getByText('-$200.00')).toBeInTheDocument()
   })
 

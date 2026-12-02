@@ -29,7 +29,8 @@ export function computeInstallmentSalePrice(costPrice, ratePercent) {
   const rawRate = Number(ratePercent);
   const cost = Number.isFinite(rawCost) && rawCost > 0 ? rawCost : 0;
   const rate = Number.isFinite(rawRate) && rawRate > 0 ? rawRate : 0;
-  return Number((cost * (1 + rate / 100)).toFixed(2));
+  const rawTotal = Number((cost * (1 + rate / 100)).toFixed(2));
+  return rawTotal > 0 ? Math.ceil(rawTotal / 5) * 5 : 0;
 }
 
 export function getProductInstallmentPlans(prod) {

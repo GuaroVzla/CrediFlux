@@ -143,6 +143,48 @@ export async function getPublicLeadCatalog(options: { ownerId?: string | null } 
   };
 }
 
+export async function lookupPublicClientByDni(options: {
+  ownerId?: string | null;
+  dni: string;
+}): Promise<{ name: string; phone: string; address: string } | null> {
+  const targetDigits = String(options.dni || '').replace(/\D/g, '');
+  if (targetDigits.length < 6) return null;
+  const requestedOwner = options.ownerId ? String(options.ownerId) : null;
+
+  if (!isSupabaseConfigured()) {
+    const state = await getAppState();
+    const clients = Array.isArray(state.clients) ? state.clients : [];
+    const match = clients.find((c: AnyRecord) => {
+      if (requestedOwner && String(c?.userId || '') !== requestedOwner) return false;
+      return String(c?.dni || '').replace(/\D/g, '') === targetDigits;
+    });
+    if (!match) return null;
+    return {
+      name: String(match.name || ''),
+      phone: String(match.phone || ''),
+      address: String(match.address || ''),
+    };
+  }
+
+  const admin = getSupabaseAdminClientOrNull();
+  if (!admin) return null;
+  const ownerId = requestedOwner
+    ? await resolveSupabaseOwnerById(admin, requestedOwner)
+    : await resolveSupabaseOwner(admin);
+  const { data, error } = await (admin as any)
+    .from('clients')
+    .select('name,phone,address,dni')
+    .eq('user_id', ownerId);
+  if (error || !Array.isArray(data)) return null;
+  const match = data.find((c: AnyRecord) => String(c?.dni || '').replace(/\D/g, '') === targetDigits);
+  if (!match) return null;
+  return {
+    name: String(match.name || ''),
+    phone: String(match.phone || ''),
+    address: String(match.address || ''),
+  };
+}
+
 export function leadRow(userId: string, lead: AnyRecord): AnyRecord {
   const status = ['pendiente', 'aprobada', 'rechazada'].includes(lead.status) ? lead.status : 'pendiente';
   return {
