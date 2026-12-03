@@ -5819,9 +5819,9 @@ export default function CrediFluxApp() {
                         <h3 className="font-bold text-base text-slate-200">Historial Cambios</h3>
                         <div className="flex flex-wrap items-center gap-2">
                           <div className="flex shrink-0 bg-slate-800 p-1 rounded-2xl border border-slate-700">
-                            <button type="button" onClick={() => { setPhysicalHistoryPeriod('day'); setPhysicalHistoryDate(new Date().toISOString().split('T')[0]); }} className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${physicalHistoryPeriod === 'day' ? 'bg-emerald-500 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'}`}>Día</button>
-                            <button type="button" onClick={() => { setPhysicalHistoryPeriod('month'); setPhysicalHistoryDate(new Date().toISOString().slice(0, 7)); }} className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${physicalHistoryPeriod === 'month' ? 'bg-emerald-500 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'}`}>Mes</button>
-                            <button type="button" onClick={() => { setPhysicalHistoryPeriod('year'); setPhysicalHistoryDate(new Date().getFullYear().toString()); }} className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${physicalHistoryPeriod === 'year' ? 'bg-emerald-500 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'}`}>Año</button>
+                            <button type="button" onClick={() => { setPhysicalHistoryPeriod('day'); setPhysicalHistoryDate(new Date().toISOString().split('T')[0]); }} className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold transition-all ${physicalHistoryPeriod === 'day' ? 'bg-emerald-500 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'}`}>Día</button>
+                            <button type="button" onClick={() => { setPhysicalHistoryPeriod('month'); setPhysicalHistoryDate(new Date().toISOString().slice(0, 7)); }} className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold transition-all ${physicalHistoryPeriod === 'month' ? 'bg-emerald-500 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'}`}>Mes</button>
+                            <button type="button" onClick={() => { setPhysicalHistoryPeriod('year'); setPhysicalHistoryDate(new Date().getFullYear().toString()); }} className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold transition-all ${physicalHistoryPeriod === 'year' ? 'bg-emerald-500 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'}`}>Año</button>
                           </div>
                           {physicalHistoryPeriod === 'day' && (
                             <input type="date" aria-label="Fecha historial cambios" value={physicalHistoryDate} onChange={(e) => setPhysicalHistoryDate(e.target.value)} className="px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-2" />
@@ -5872,7 +5872,8 @@ export default function CrediFluxApp() {
                                     type="button"
                                     onClick={() => handleDeletePhysicalRow(row)}
                                     title="Eliminar fila"
-                                    className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+                                    aria-label="Eliminar fila de historial de cambios"
+                                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
                                   >
                                     <Trash2 className="w-4 h-4" />
                                   </button>
