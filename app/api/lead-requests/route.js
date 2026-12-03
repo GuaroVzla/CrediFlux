@@ -161,6 +161,7 @@ export async function PATCH(request) {
     }
 
     const body = await request.json();
+    const isUpdate = body?.action === 'update';
     const decision = body?.decision === 'approve' || body?.decision === 'reject' ? body.decision : null;
     if (!body?.id) {
       return NextResponse.json(
@@ -168,7 +169,7 @@ export async function PATCH(request) {
         { status: 400 }
       );
     }
-    if (!decision) {
+    if (!isUpdate && !decision) {
       return NextResponse.json(
         { success: false, error: 'Decisión inválida: usa aprobar o rechazar' },
         { status: 400 }
@@ -204,8 +205,54 @@ export async function PATCH(request) {
       }, { status: 409 });
     }
 
-    const decisionNotes = String(body?.notes || '').trim().slice(0, 1000);
     const now = new Date().toISOString();
+
+    if (isUpdate) {
+      const nextProductId = body.productId ? String(body.productId) : String(lead.productId || '');
+      const product = (db.products || []).find((p) => String(p.id) === nextProductId && canAccessRecord(user, p));
+      if (!product) {
+        return NextResponse.json({ success: false, error: 'Producto no encontrado para la solicitud' }, { status: 400 });
+      }
+      const quantity = Math.max(1, Number(body.quantity ?? (Array.isArray(body.items) ? body.items[0]?.quantity : lead.quantity)) || 1);
+      const installmentCount = Math.max(1, Number(body.installmentCount) || Number(lead.installmentCount) || 1);
+      const downPayment = Math.max(0, Number(body.downPayment) || 0);
+      const principal = Math.max(0, Number(body.principal) || 0);
+      const interestRate = Number.isFinite(Number(body.interestRate)) ? Number(body.interestRate) : Number(lead.interestRate) || 0;
+      const estimate = computeLeadEstimate(product, installmentCount, downPayment, quantity, principal);
+      const scheduleFrequency = String(body.frequency || lead.metadata?.frequency || 'quincenal');
+      const scheduleWeekday = body.paymentWeekday ?? lead.metadata?.paymentWeekday ?? null;
+      const scheduleDays = Array.isArray(body.paymentDays) ? body.paymentDays : (lead.metadata?.paymentDays || []);
+
+      lead.clientId = body.clientId ? String(body.clientId) : (lead.clientId || null);
+      lead.productId = String(product.id);
+      lead.productName = String(product.name || lead.productName || '');
+      lead.quantity = estimate.quantity;
+      lead.downPayment = estimate.downPayment;
+      lead.installmentCount = estimate.installmentCount;
+      lead.interestRate = Number.isFinite(Number(body.interestRate)) ? Number(body.interestRate) : estimate.interestRate;
+      lead.principal = estimate.principal;
+      lead.totalAmount = estimate.totalAmount;
+      lead.installmentAmount = estimate.installmentAmount;
+      lead.notes = String(body.notes ?? lead.notes ?? '').trim().slice(0, 1000);
+      lead.metadata = {
+        ...(lead.metadata && typeof lead.metadata === 'object' ? lead.metadata : {}),
+        frequency: scheduleFrequency,
+        paymentWeekday: scheduleWeekday,
+        paymentDays: scheduleDays,
+      };
+      lead.updatedAt = now;
+
+      const saved = await saveStateForRequest(request, db);
+      if (saved === false) {
+        return NextResponse.json(
+          { success: false, error: 'La solicitud se actualizó en memoria pero no se pudo guardar. Inténtalo de nuevo.' },
+          { status: 500 }
+        );
+      }
+      return NextResponse.json({ success: true, message: 'Solicitud actualizada', lead });
+    }
+
+    const decisionNotes = String(body?.notes || '').trim().slice(0, 1000);
     let client = null;
 
     if (decision === 'approve') {

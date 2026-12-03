@@ -10,7 +10,7 @@ import {
   ShoppingBag, Building, ShieldCheck, Phone, MapPin, Award, UserPlus,
   Wallet, Ban,
   HelpCircle, AlertCircle, Briefcase, Save, Coins, Landmark,
-  Link2, Copy
+  Link2, Copy, ArrowLeftRight
 } from 'lucide-react';
 import { getTrustLevelConfig, computeClientTrust } from '@/modules/trust/service.js';
 import useDebouncedValue from '@/hooks/useDebouncedValue.js';
@@ -31,6 +31,12 @@ import {
   getProductInstallmentPlans,
   isCashProduct,
 } from '@/modules/products/pricing.js';
+import {
+  PAYMENT_FREQUENCIES,
+  PAYMENT_WEEKDAYS,
+  normalizePaymentSchedule,
+  validatePaymentSchedule,
+} from '@/modules/products/payment-schedule';
 import { fmtUsd, fmtBs } from '@/shared/lib/format.js';
 import { formatDni, formatPhone } from '@/shared/lib/contact-masks.js';
 import { resolveApprovedClient } from '@/shared/lib/client-preselection.js';
@@ -62,6 +68,27 @@ const PAYMENT_REPORT_TYPE_LABELS = {
   interest_only: 'Pago de intereses',
   capital: 'Abono a capital',
 };
+
+/** Resumen legible de la programación de pago configurada en un producto. */
+function productPaymentScheduleSummary(product) {
+  const frequency = product?.paymentFrequency;
+  if (frequency === 'semanal') {
+    const weekday = PAYMENT_WEEKDAYS.find((day) => day.value === Number(product?.paymentWeekday));
+    return { label: 'Semanal', detail: weekday?.label || 'Sin día' };
+  }
+  if (frequency === 'quincenal') {
+    const days = Array.isArray(product?.paymentDays) ? product.paymentDays : [];
+    return {
+      label: 'Quincenal',
+      detail: days.length >= 2 ? `Días ${days[0]} y ${days[1]}` : 'Sin días',
+    };
+  }
+  if (frequency === 'mensual') {
+    const days = Array.isArray(product?.paymentDays) ? product.paymentDays : [];
+    return { label: 'Mensual', detail: days.length >= 1 ? `Día ${days[0]}` : 'Sin día' };
+  }
+  return null;
+}
 
 /** Estado inicial del modal de baja de financiamientos (selección de motivo + confirmación). */
 const emptyDeleteLoanModal = () => ({
@@ -271,11 +298,20 @@ export default function CrediFluxApp() {
   const [productFormIsCash, setProductFormIsCash] = useState(false);
   const [productFormIsActive, setProductFormIsActive] = useState(true);
   const [productFormRates, setProductFormRates] = useState({ '2': '0', '3': '0', '4': '0', '5': '0', '6': '0' });
+  const [productFormPaymentFrequency, setProductFormPaymentFrequency] = useState('');
+  const [productFormPaymentWeekday, setProductFormPaymentWeekday] = useState('');
+  const [productFormPaymentDays, setProductFormPaymentDays] = useState(['', '']);
 
   useEffect(() => {
     if (!productModal.open) return;
-    setProductFormCost(productModal.data?.costPrice != null ? String(productModal.data.costPrice) : '');
-    setProductFormIsUsdt(false);
+    const purchase = productModal.data?.metadata?.purchase;
+    const isUsdtPurchase = purchase?.currency === 'USDT' && Number(purchase?.originalCost) > 0;
+    setProductFormIsUsdt(isUsdtPurchase);
+    setProductFormCost(
+      isUsdtPurchase
+        ? String(purchase.originalCost)
+        : (productModal.data?.costPrice != null ? String(productModal.data.costPrice) : '')
+    );
     // La bandera persistida es la fuente única; `isCashProduct` sólo contempla
     // productos legacy donde el efectivo se deducía del nombre o la categoría.
     setProductFormIsCash(isCashProduct(productModal.data));
@@ -287,6 +323,15 @@ export default function CrediFluxApp() {
       '5': String(productModal.data?.installmentRates?.['5'] ?? 0),
       '6': String(productModal.data?.installmentRates?.['6'] ?? 0),
     });
+    setProductFormPaymentFrequency(productModal.data?.paymentFrequency || '');
+    setProductFormPaymentWeekday(
+      productModal.data?.paymentWeekday != null ? String(productModal.data.paymentWeekday) : ''
+    );
+    const savedDays = Array.isArray(productModal.data?.paymentDays) ? productModal.data.paymentDays : [];
+    setProductFormPaymentDays([
+      savedDays[0] != null ? String(savedDays[0]) : '',
+      savedDays[1] != null ? String(savedDays[1]) : '',
+    ]);
   }, [productModal.open, productModal.data]);
   const [loanModal, setLoanModal] = useState({ open: false, data: null });
   const [loanSaving, setLoanSaving] = useState(false);
@@ -381,6 +426,14 @@ export default function CrediFluxApp() {
   const [calcPeriod, setCalcPeriod] = useState('month');
   const [calcDate, setCalcDate] = useState(new Date().toISOString().slice(0, 7));
   const fileInputRef = useRef(null);
+
+  // Movimientos físicos (e-commerce)
+  const [physicalMoveModal, setPhysicalMoveModal] = useState({ open: false, kind: 'menu' }); // kind: menu|compra|venta
+  const [physicalForm, setPhysicalForm] = useState({ amountUSD: '', currency: 'USDT' });
+  const [physicalSaving, setPhysicalSaving] = useState(false);
+  const [showPhysicalHistory, setShowPhysicalHistory] = useState(false);
+  const [physicalHistoryPeriod, setPhysicalHistoryPeriod] = useState('month');
+  const [physicalHistoryDate, setPhysicalHistoryDate] = useState(new Date().toISOString().slice(0, 7));
 
   // Search & Filter
   const [clientSearch, setClientSearch] = useState('');
@@ -1097,6 +1150,64 @@ export default function CrediFluxApp() {
    * crea/reutiliza el cliente y devuelve los datos para abrir el modal de
    * financiamiento ya precargado; la frecuencia la elige el usuario en el modal.
    */
+  const buildLeadLoanPayload = (lead, clientId, product) => {
+    const isCash = Boolean(product?.isCash)
+      || String(product?.category || '').toLowerCase() === 'efectivo'
+      || /\befectivo\b/i.test(String(product?.name || ''));
+    const principal = Number(lead.principal) > 0 ? Number(lead.principal) : (Number(product?.costPrice) || 0);
+    const installmentCount = Number(lead.installmentCount) || 4;
+    const interestRate = Number(lead.interestRate) || 0;
+    const leadSchedule = normalizePaymentSchedule(
+      lead.frequency || lead.metadata?.frequency,
+      lead.paymentWeekday ?? lead.metadata?.paymentWeekday,
+      lead.paymentDays ?? lead.metadata?.paymentDays
+    );
+    const productSchedule = normalizePaymentSchedule(
+      product?.paymentFrequency,
+      product?.paymentWeekday,
+      product?.paymentDays
+    );
+    const schedule = leadSchedule.paymentFrequency ? leadSchedule : productSchedule;
+    const frequency = schedule.paymentFrequency || 'quincenal';
+    const scheduleError = validatePaymentSchedule(frequency, schedule.paymentWeekday, schedule.paymentDays);
+    return {
+      clientId,
+      type: isCash ? 'dinero' : 'producto',
+      productId: lead.productId || '',
+      items: lead.productId ? [{ productId: lead.productId, quantity: Number(lead.quantity) || 1 }] : [],
+      principal,
+      downPayment: Number(lead.downPayment) || 0,
+      interestMode: 'percent',
+      interestRate,
+      interestAmount: 0,
+      installmentCount,
+      frequency,
+      startDate: new Date().toISOString().split('T')[0],
+      notes: lead.notes || '',
+      ...(scheduleError ? {} : {
+        paymentWeekday: schedule.paymentWeekday,
+        paymentDays: schedule.paymentDays,
+      }),
+      leadId: lead.id,
+    };
+  };
+
+  const handleEditLead = (lead) => {
+    if (isUserExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
+    const product = (products || []).find(p => String(p.id) === String(lead.productId)) || null;
+    const preselectedClient = resolveApprovedClient(null, clients, lead.dni);
+    const clientId = preselectedClient?.id || lead.clientId || '';
+    const basePayload = buildLeadLoanPayload(lead, clientId, product);
+    setLoanModal({
+      open: true,
+      data: {
+        ...basePayload,
+        editingLeadId: lead.id,
+        interestRateUnlocked: false,
+      },
+    });
+  };
+
   const handleLeadDecision = async (lead, decision) => {
     if (isUserExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
     if (!lead?.id || leadBusyId) return;
@@ -1116,45 +1227,33 @@ export default function CrediFluxApp() {
         return;
       }
 
-      const freshData = await fetchAllData();
-
       if (decision === 'approve') {
-        const product = data.product || {};
-        const isCash = Boolean(product.isCash)
-          || String(product.category || '').toLowerCase() === 'efectivo'
-          || /\befectivo\b/i.test(String(product.name || ''));
-        // El cliente devuelto por la aprobación puede tener el id legado
-        // (`cli_*`) aunque en Supabase se persista como UUID. Se resuelve
-        // contra la lista recién cargada para que el <select> coincida.
+        const product = data.product || (products || []).find(p => String(p.id) === String(lead.productId)) || null;
         const approvedClient = data.client || null;
+        const freshData = await fetchAllData();
         const preselectedClient = resolveApprovedClient(approvedClient, freshData?.clients, lead.dni);
-        setLoanModal({
-          open: true,
-          data: {
-            clientId: preselectedClient?.id || approvedClient?.id || lead.clientId || '',
-            clientName: preselectedClient?.name || approvedClient?.name || lead.name || '',
-            type: isCash ? 'dinero' : 'producto',
-            productId: lead.productId || '',
-            items: lead.productId ? [{ productId: lead.productId, quantity: Number(lead.quantity) || 1 }] : [],
-            principal: Number(lead.principal) > 0 ? Number(lead.principal) : (Number(product.costPrice) || 0),
-            downPayment: Number(lead.downPayment) || 0,
-            interestMode: 'percent',
-            interestRate: Number(lead.interestRate) || Number(data.plan?.rate) || 0,
-            interestAmount: 0,
-            interestRateUnlocked: false,
-            installmentCount: Number(lead.installmentCount) || 4,
-            // El solicitante NO elige frecuencia: se deja el valor por defecto
-            // y el administrador la confirma antes de Generar contrato.
-            frequency: 'quincenal',
-            startDate: new Date().toISOString().split('T')[0],
-            notes: `Solicitud pública #${lead.id}${lead.notes ? `\n${lead.notes}` : ''}`,
-            leadId: lead.id,
-          },
+        const clientId = preselectedClient?.id || approvedClient?.id || lead.clientId || '';
+        const loanPayload = buildLeadLoanPayload(lead, clientId, product);
+
+        const loanRes = await fetch('/api/loans', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-user-id': userId || currentUser?.id || '' },
+          body: JSON.stringify(loanPayload),
         });
+        const loanData = await loanRes.json().catch(() => ({}));
+        if (loanData.licenseExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
+        if (!loanRes.ok || !loanData.success) {
+          notify(loanData.error || 'La solicitud fue aprobada, pero no se pudo generar el financiamiento', 'error');
+          await fetchAllData();
+          return;
+        }
+        await fetchAllData();
+        notify(loanData.message || 'Solicitud aprobada y financiamiento generado');
+        return;
       }
-      notify(data.message || (decision === 'approve'
-        ? 'Solicitud aprobada. Revisa el financiamiento precargado.'
-        : 'Solicitud rechazada y retirada de pendientes.'));
+
+      await fetchAllData();
+      notify(data.message || 'Solicitud rechazada y retirada de pendientes.');
     } catch (err) {
       notify(err?.message || 'Error de conexión al resolver la solicitud', 'error');
     } finally {
@@ -1896,6 +1995,45 @@ export default function CrediFluxApp() {
     }
   };
 
+  const handleRegisterPhysicalMove = async (kind) => {
+    if (!currentUser) return;
+    if (checkIsExpired(currentUser)) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
+    const amountUSD = Number(physicalForm.amountUSD);
+    const currency = String(physicalForm.currency || '').trim();
+    const allowed = ['USDT', 'Dólar físico', 'Zelle', 'Zinli'];
+    if (!Number.isFinite(amountUSD) || amountUSD <= 0) { notify('El monto en USD debe ser mayor a cero.', 'error'); return; }
+    if (!allowed.includes(currency)) { notify('Selecciona una moneda válida.', 'error'); return; }
+
+    setPhysicalSaving(true);
+    try {
+      const fd = new FormData();
+      fd.append('physical', 'true');
+      fd.append('type', kind === 'compra' ? 'compra_usdt' : 'venta_usdt');
+      fd.append('amountUSD', String(amountUSD.toFixed(2)));
+      fd.append('currency', currency);
+      fd.append('date', new Date().toISOString().split('T')[0]);
+      const res = await fetch('/api/ecommerce', {
+        method: 'POST',
+        headers: { 'x-user-id': currentUser.id },
+        body: fd
+      });
+      const data = await res.json();
+      if (data.licenseExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
+      if (data.success) {
+        notify(data.message || 'Movimiento físico registrado');
+        setPhysicalMoveModal({ open: false, kind: 'menu' });
+        setPhysicalForm({ amountUSD: '', currency: 'USDT' });
+        fetchAllData();
+      } else {
+        notify(data.error || 'Error al registrar movimiento físico', 'error');
+      }
+    } catch (err) {
+      notify('Error al comunicarse con el servidor', 'error');
+    } finally {
+      setPhysicalSaving(false);
+    }
+  };
+
   const handleCapitalMovementSave = async () => {
     const { type, amount, notes } = capitalModal;
     if (!Number.isFinite(Number(amount)) || Number(amount) <= 0) {
@@ -2545,6 +2683,7 @@ export default function CrediFluxApp() {
             loansById, capitalPrestamosRecuperadoUsd,
             gananciaFinUsd, gananciaFinBs, ecomVentasUsdPeriodo, ecomVentasBsPeriodo,
             gananciaEcomUsd, gananciaEcomBs, totalGananciasUsd, totalGananciasBs,
+            cambiosEcomUsd, cambiosEcomBs, rendimientoUsd, rendimientoBs,
             entradasPeriodoUsd, flujoNetoUsd, roiGlobal, activeLoansKpi, carteraActivaUsd,
             desembolsosPrestamosUsd, recuperacionesCapitalUsd, inventarioUsd,
             comprasEcomAcumuladasUsd, ventasEcomAcumuladasUsd, gananciaEcomAcumuladaUsd,
@@ -2733,8 +2872,8 @@ export default function CrediFluxApp() {
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Rendimiento / Ganancias</p>
-                    <h3 className={`mt-1 text-2xl font-extrabold tabular-nums truncate ${totalGananciasUsd >= 0 ? 'text-teal-400' : 'text-rose-400'}`}>{fmtUsd(totalGananciasUsd)}</h3>
-                    <p className="mt-1 text-xs text-slate-400">Ganancias netas del período</p>
+                    <h3 className={`mt-1 text-2xl font-extrabold tabular-nums truncate ${rendimientoUsd >= 0 ? 'text-teal-400' : 'text-rose-400'}`}>{fmtUsd(rendimientoUsd)}</h3>
+                    <p className="mt-1 text-xs text-slate-400">Ganancias netas + cambios del período</p>
                   </div>
                   <span className="p-2.5 rounded-xl bg-teal-500/10 text-teal-400 shrink-0"><TrendingUp className="w-5 h-5" /></span>
                 </div>
@@ -3021,6 +3160,13 @@ export default function CrediFluxApp() {
                                 className="px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 font-bold text-xs disabled:opacity-50"
                               >
                                 Rechazar
+                              </button>
+                              <button type="button"
+                                disabled={leadBusyId === String(lead.id)}
+                                onClick={() => handleEditLead(lead)}
+                                className="px-3 py-1.5 rounded-xl bg-slate-700/60 hover:bg-slate-700 text-slate-200 border border-slate-600/60 font-bold text-xs disabled:opacity-50"
+                              >
+                                Editar
                               </button>
                               <button type="button"
                                 disabled={leadBusyId === String(lead.id)}
@@ -3593,10 +3739,23 @@ export default function CrediFluxApp() {
             const bs = p.amountBs != null ? Number(p.amountBs) : (rate > 0 ? usd * rate : 0);
             return sum + (Number.isFinite(bs) ? bs : 0);
           }, 0);
-          const statsNetProfit = filteredPayments.reduce(
-            (sum, p) => sum + paymentRealizedProfitUsd(loansById[p.loanId], p),
-            0
-          );
+          const recoveredByLoanForProfit = {};
+          const statsNetProfit = filteredPayments.reduce((sum, p) => {
+            const loan = loansById[p.loanId];
+            if (loan && (loan.type === 'dinero' || loan.type === 'producto')) {
+              const disbursed = Math.max(0, Number(loan.financedAmount ?? ((Number(loan.principal) || 0) - (Number(loan.downPayment) || 0))) || 0);
+              const before = recoveredByLoanForProfit[loan.id] || 0;
+              const rawCapital = loan.type === 'dinero'
+                ? (p?.metadata?.cashPaymentType === 'capital' ? (Number(p.amount) || 0)
+                  : p?.metadata?.cashPaymentType === 'interest_only' ? 0
+                  : (Number(loan.totalAmount) > 0 ? (Number(p.amount) || 0) * (disbursed / Number(loan.totalAmount)) : 0))
+                : (Number(p.amount) || 0);
+              const capitalPart = Math.min(Math.max(0, rawCapital), Math.max(0, disbursed - before));
+              recoveredByLoanForProfit[loan.id] = before + capitalPart;
+              return sum + Math.max(0, (Number(p.amount) || 0) - capitalPart);
+            }
+            return sum + paymentRealizedProfitUsd(loan, p);
+          }, 0);
 
           const sortIcon = (field) => (
             <ChevronDown
@@ -4667,37 +4826,40 @@ export default function CrediFluxApp() {
             <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_260px] gap-4 items-start">
               <div className={`rounded-2xl border overflow-hidden ${themeDark ? 'bg-slate-900/60 border-slate-800' : 'bg-white border-slate-200'}`}>
                 <div className="overflow-x-auto">
-                <table className="w-full min-w-[880px] table-fixed text-left text-xs">
+                <table className="w-full table-fixed text-left text-xs">
                   <thead className={`border-b ${settingsTableTheadCls}`}>
                     <tr className="align-middle">
-                      <th className={`sticky left-0 z-20 w-11 px-2 py-2 text-center ${themeDark ? 'bg-slate-800' : 'bg-slate-100'}`}>
+                      <th className={`sticky left-0 z-20 w-[4%] px-1 py-2 text-center sm:px-2 ${themeDark ? 'bg-slate-800' : 'bg-slate-100'}`}>
                         <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">#</span>
                       </th>
-                      <th className="w-[27%] px-2 py-2 text-left">
+                      <th className="w-[23%] px-1 py-2 text-left sm:px-2">
                         <button type="button" onClick={() => toggleProductSort('name')} className="inline-flex items-center gap-1 text-left" title="Ordenar por nombre (A-Z)">
                           <span className={`text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'text-slate-200' : 'text-slate-700'}`}>Equipo</span>
                           {sortIcon('name')}
                         </button>
                       </th>
-                      <th className="w-[11%] px-2 py-2 text-right">
+                      <th className="w-[9%] px-1 py-2 text-right sm:px-2">
                         <button type="button" onClick={() => toggleProductSort('costPrice')} className="inline-flex items-center justify-end gap-1" title="Ordenar por costo">
                           <span className={`text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'text-slate-200' : 'text-slate-700'}`}>Costo</span>
                           {sortIcon('costPrice')}
                         </button>
                       </th>
-                      <th className="w-[26%] px-2 py-2 text-left">
+                      <th className="w-[19%] px-1 py-2 text-left sm:px-2">
                         <span className={`text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'text-slate-200' : 'text-slate-700'}`}>Cuotas</span>
                       </th>
-                      <th className="w-[10%] px-2 py-2 text-center">
+                      <th className="w-[14%] px-1 py-2 text-center sm:px-2">
+                        <span className={`text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'text-slate-200' : 'text-slate-700'}`}>Fecha de pago</span>
+                      </th>
+                      <th className="w-[9%] px-1 py-2 text-center sm:px-2">
                         <button type="button" onClick={() => toggleProductSort('stock')} className="inline-flex items-center justify-center gap-1" title="Ordenar por stock">
                           <span className={`text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'text-slate-200' : 'text-slate-700'}`}>Stock</span>
                           {sortIcon('stock')}
                         </button>
                       </th>
-                      <th className="w-[12%] px-2 py-2 text-center">
+                      <th className="w-[11%] px-1 py-2 text-center sm:px-2">
                         <span className={`text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'text-slate-200' : 'text-slate-700'}`}>Estado</span>
                       </th>
-                      <th className="w-[14%] px-2 py-2 text-right">
+                      <th className="w-[11%] px-1 py-2 text-right sm:px-2">
                         <span className={`text-[10px] font-bold uppercase tracking-wide ${themeDark ? 'text-slate-200' : 'text-slate-700'}`}>Acciones</span>
                       </th>
                     </tr>
@@ -4706,12 +4868,13 @@ export default function CrediFluxApp() {
                     {loading && products.length === 0
                       ? Array.from({ length: 5 }).map((_, skeletonIndex) => (
                           <tr key={`product-skeleton-${skeletonIndex}`} className="animate-pulse">
-                            <td className={`sticky left-0 z-10 w-11 px-2 py-2 ${themeDark ? 'bg-slate-900' : 'bg-white'}`}>
+                            <td className={`sticky left-0 z-10 w-[4%] px-2 py-2 ${themeDark ? 'bg-slate-900' : 'bg-white'}`}>
                               <div className={`h-3 w-4 rounded ${themeDark ? 'bg-slate-800' : 'bg-slate-200'}`} />
                             </td>
                             <td className="px-2 py-2"><div className={`h-3 w-40 rounded ${themeDark ? 'bg-slate-800' : 'bg-slate-200'}`} /></td>
                             <td className="px-2 py-2"><div className={`ml-auto h-3 w-16 rounded ${themeDark ? 'bg-slate-800' : 'bg-slate-200'}`} /></td>
                             <td className="px-2 py-2"><div className={`h-3 w-32 rounded ${themeDark ? 'bg-slate-800' : 'bg-slate-200'}`} /></td>
+                            <td className="px-2 py-2"><div className={`mx-auto h-3 w-24 rounded ${themeDark ? 'bg-slate-800' : 'bg-slate-200'}`} /></td>
                             <td className="px-2 py-2"><div className={`mx-auto h-3 w-12 rounded ${themeDark ? 'bg-slate-800' : 'bg-slate-200'}`} /></td>
                             <td className="px-2 py-2"><div className={`mx-auto h-4 w-16 rounded ${themeDark ? 'bg-slate-800' : 'bg-slate-200'}`} /></td>
                             <td className="px-2 py-2"><div className={`ml-auto h-4 w-12 rounded ${themeDark ? 'bg-slate-800' : 'bg-slate-200'}`} /></td>
@@ -4724,12 +4887,13 @@ export default function CrediFluxApp() {
                           const visiblePlans = activePlans.slice(0, 3);
                           const hiddenPlans = activePlans.length - visiblePlans.length;
                           const stock = Number(prod.stock) || 0;
+                          const paymentSchedule = productPaymentScheduleSummary(prod);
                           return (
                             <tr key={prod.id} className={`group transition-colors ${themeDark ? 'hover:bg-slate-800/40' : 'hover:bg-slate-50'}`}>
-                              <td className={`sticky left-0 z-10 w-11 px-2 py-1.5 text-center text-[11px] font-semibold tabular-nums ${themeDark ? 'bg-slate-900 text-slate-500 group-hover:bg-slate-800' : 'bg-white text-slate-400 group-hover:bg-slate-50'}`}>
+                              <td className={`sticky left-0 z-10 w-[4%] px-1 py-1.5 text-center text-[11px] font-semibold tabular-nums sm:px-2 ${themeDark ? 'bg-slate-900 text-slate-500 group-hover:bg-slate-800' : 'bg-white text-slate-400 group-hover:bg-slate-50'}`}>
                                 {productPaging.from + index}
                               </td>
-                              <td className="min-w-0 px-2 py-1.5">
+                              <td className="min-w-0 px-1 py-1.5 sm:px-2">
                                 <div className={`truncate text-xs font-semibold leading-tight ${themeDark ? 'text-slate-100' : 'text-slate-900'}`} title={prod.name}>
                                   {prod.name}
                                 </div>
@@ -4737,27 +4901,28 @@ export default function CrediFluxApp() {
                                   {prod.category || (cash ? 'Dinero en efectivo' : 'Sin categoría')}
                                 </div>
                               </td>
-                              <td className={`px-2 py-1.5 text-right whitespace-nowrap text-[11px] font-semibold tabular-nums ${themeDark ? 'text-slate-200' : 'text-slate-800'}`}>
+                              <td className={`px-1 py-1.5 text-right text-[10px] font-semibold tabular-nums break-all sm:px-2 sm:text-[11px] ${themeDark ? 'text-slate-200' : 'text-slate-800'}`}>
                                 {fmtUsd(prod.costPrice)}
                               </td>
-                              <td className="min-w-0 px-2 py-1.5">
+                              <td className="min-w-0 px-1 py-1.5 sm:px-2">
                                 {activePlans.length === 0 ? (
                                   <span className={`text-[10px] italic ${themeDark ? 'text-slate-500' : 'text-slate-400'}`}>
                                     Sin planes
                                   </span>
                                 ) : (
                                   <div
-                                    className="flex flex-wrap items-center gap-1"
+                                    className="flex min-w-0 flex-wrap items-center gap-1"
                                     title={activePlans.map((plan) => `${plan.cuotas}c ${plan.rate}% · ${fmtUsd(plan.finalPrice)}`).join(' | ')}
                                   >
                                     {visiblePlans.map(({ cuotas, rate, finalPrice }) => (
                                       <span
                                         key={cuotas}
-                                        className={`inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                                        className={`inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
                                           themeDark ? 'border-slate-700/70 bg-slate-800/50 text-slate-300' : 'border-slate-200 bg-slate-50 text-slate-700'
                                         }`}
                                       >
-                                        {cuotas}c · {rate}% <span className="text-emerald-400">{fmtUsd(finalPrice)}</span>
+                                        <span className="min-w-0 break-words">{cuotas}c · {rate}%</span>
+                                        <span className="text-emerald-400">{fmtUsd(finalPrice)}</span>
                                       </span>
                                     ))}
                                     {hiddenPlans > 0 && (
@@ -4768,18 +4933,34 @@ export default function CrediFluxApp() {
                                   </div>
                                 )}
                               </td>
-                              <td className="px-2 py-1.5 text-center">
+                              <td className="px-1 py-1.5 text-center sm:px-2">
+                                {paymentSchedule ? (
+                                  <div className="min-w-0">
+                                    <div className={`truncate text-[11px] font-semibold leading-tight ${themeDark ? 'text-slate-200' : 'text-slate-800'}`}>
+                                      {paymentSchedule.label}
+                                    </div>
+                                    <div className="truncate text-[10px] leading-tight text-slate-500" title={paymentSchedule.detail}>
+                                      {paymentSchedule.detail}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <span className={`text-[10px] italic ${themeDark ? 'text-slate-500' : 'text-slate-400'}`}>
+                                    Sin definir
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-1 py-1.5 text-center sm:px-2">
                                 {cash ? (
-                                  <span className="inline-flex items-center justify-center whitespace-nowrap rounded-full bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-bold text-sky-400">
+                                  <span className="inline-flex min-w-0 items-center justify-center break-words rounded-full bg-sky-500/10 px-1.5 py-0.5 text-center text-[10px] font-bold text-sky-400">
                                     Sin inventario
                                   </span>
                                 ) : (
-                                  <span className={`inline-flex items-center justify-center whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${stock > 0 ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/10 text-rose-400'}`}>
+                                  <span className={`inline-flex min-w-0 items-center justify-center break-words rounded-full px-1.5 py-0.5 text-center text-[10px] font-bold tabular-nums ${stock > 0 ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/10 text-rose-400'}`}>
                                     {stock} disp.
                                   </span>
                                 )}
                               </td>
-                              <td className="px-2 py-1.5 text-center">
+                              <td className="px-1 py-1.5 text-center sm:px-2">
                                 <button
                                   type="button"
                                   role="switch"
@@ -4787,7 +4968,7 @@ export default function CrediFluxApp() {
                                   aria-label={`${active ? 'Desactivar' : 'Activar'} ${prod.name}`}
                                   title={active ? 'Desactivar producto' : 'Activar producto'}
                                   onClick={() => handleToggleProductActive(prod)}
-                                  className={`inline-flex items-center gap-1.5 rounded-full border px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
+                                  className={`inline-flex max-w-full flex-col items-center justify-center gap-1 rounded-xl border px-1.5 py-0.5 text-[10px] font-bold transition-colors sm:flex-row sm:rounded-full ${
                                     active
                                       ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'
                                       : themeDark
@@ -4798,11 +4979,11 @@ export default function CrediFluxApp() {
                                   <span className={`relative h-3 w-6 shrink-0 rounded-full transition-colors ${active ? 'bg-emerald-500' : themeDark ? 'bg-slate-600' : 'bg-slate-300'}`}>
                                     <span className={`absolute top-0.5 h-2 w-2 rounded-full bg-white transition-all ${active ? 'left-[13px]' : 'left-0.5'}`} />
                                   </span>
-                                  {active ? 'Activo' : 'Inactivo'}
+                                  <span className="min-w-0 break-words text-center leading-tight">{active ? 'Activo' : 'Inactivo'}</span>
                                 </button>
                               </td>
-                              <td className="px-2 py-1.5">
-                                <div className="inline-flex items-center justify-end gap-0.5">
+                              <td className="px-1 py-1.5 sm:px-2">
+                                <div className="flex flex-col items-end justify-end gap-0.5 sm:flex-row sm:items-center">
                                   <button type="button"
                                     onClick={() => {
                                       if (isUserExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
@@ -4810,7 +4991,7 @@ export default function CrediFluxApp() {
                                     }}
                                     title="Editar producto"
                                     aria-label={`Editar ${prod.name}`}
-                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-emerald-500/10 hover:text-emerald-400 sm:h-7 sm:w-7"
+                                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-emerald-500/10 hover:text-emerald-400"
                                   >
                                     <Edit3 className="w-3.5 h-3.5" />
                                   </button>
@@ -4840,7 +5021,7 @@ export default function CrediFluxApp() {
                                     }}
                                     title="Eliminar producto"
                                     aria-label={`Eliminar ${prod.name}`}
-                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-rose-400 transition-colors hover:bg-rose-500/10 hover:text-rose-300 sm:h-7 sm:w-7"
+                                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-rose-400 transition-colors hover:bg-rose-500/10 hover:text-rose-300"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </button>
@@ -4851,7 +5032,7 @@ export default function CrediFluxApp() {
                         })}
                     {!loading && sortedProducts.length === 0 && (
                       <tr>
-                        <td colSpan={7} className="px-4 py-8 text-center">
+                        <td colSpan={8} className="px-4 py-8 text-center">
                           <div className={`mx-auto flex h-9 w-9 items-center justify-center rounded-xl ${themeDark ? 'bg-slate-800 text-slate-400' : 'bg-slate-100 text-slate-500'}`}>
                             <ShoppingBag className="w-4 h-4" />
                           </div>
@@ -4945,6 +5126,7 @@ export default function CrediFluxApp() {
         {activeTab === 'ecommerce' && (() => {
           // Filtrado de transacciones para la tabla
           const filteredTxs = (ecommerceData.transactions || []).filter(tx => {
+            if (tx?.metadata?.channel === 'physical' || tx?.ocrProvider === 'Fisico') return false;
             const matchesType = txTypeFilter === 'todos' ? true : tx.type === txTypeFilter;
             const searchLower = debouncedTxSearch.toLowerCase().trim();
             if (!searchLower) return matchesType;
@@ -5005,35 +5187,38 @@ export default function CrediFluxApp() {
           const calcTransactions = (ecommerceData.transactions || []).filter(tx => {
             const txDate = tx.date || (tx.createdAt ? tx.createdAt.slice(0, 10) : '');
             if (!txDate) return false;
-            if (calcPeriod === 'day') {
-              return txDate === calcDate;
-            } else if (calcPeriod === 'month') {
-              // calcDate: YYYY-MM
-              return txDate.startsWith(calcDate);
-            } else if (calcPeriod === 'year') {
-              // calcDate: YYYY
-              return txDate.startsWith(calcDate);
-            }
+            if (calcPeriod === 'day') return txDate === calcDate;
+            if (calcPeriod === 'month') return txDate.startsWith(calcDate);
+            if (calcPeriod === 'year') return txDate.startsWith(calcDate);
             return true;
           });
+          const isPhysicalTx = (tx) => tx?.metadata?.channel === 'physical' || tx?.ocrProvider === 'Fisico';
+          const calcEcomTransactions = calcTransactions.filter(tx => !isPhysicalTx(tx));
+          const calcPhysicalTransactions = calcTransactions.filter(tx => isPhysicalTx(tx));
 
-          const calcComprasBs = calcTransactions
+          const calcComprasBs = calcEcomTransactions
             .filter(t => t.type === 'compra')
             .reduce((sum, t) => sum + (Number(t.amountBs) || 0), 0);
-          const calcVentasBs = calcTransactions
+          const calcVentasBs = calcEcomTransactions
             .filter(t => t.type === 'venta')
             .reduce((sum, t) => sum + (Number(t.amountBs) || 0), 0);
           // GANANCIA NETA: solo ingresos operativos menos costos operativos.
-          // El capital asignado es patrimonio y no se descuenta de la utilidad.
+          // Excluye movimientos físicos.
           const calcGananciasBs = calcVentasBs - calcComprasBs;
 
-          const calcComprasUSD = calcTransactions
+          const calcComprasUSD = calcEcomTransactions
             .filter(t => t.type === 'compra')
             .reduce((sum, t) => sum + (Number(t.amountUSD) || Number(t.amount) || 0), 0);
-          const calcVentasUSD = calcTransactions
+          const calcVentasUSD = calcEcomTransactions
             .filter(t => t.type === 'venta')
             .reduce((sum, t) => sum + (Number(t.amountUSD) || Number(t.amount) || 0), 0);
           const calcGananciasUSD = calcVentasUSD - calcComprasUSD;
+
+          // Cambios: saldo neto algebraico en USD de movimientos físicos (venta +, compra -).
+          const calcCambiosUSD = calcPhysicalTransactions.reduce((sum, t) => {
+            const usd = Number(t.amountUSD) || 0;
+            return sum + (t.type === 'venta' ? usd : -usd);
+          }, 0);
 
           return (
             <div className="space-y-8">
@@ -5137,7 +5322,7 @@ export default function CrediFluxApp() {
                 </div>
 
                 {/* Tarjetas de Resumen en Bs y USD */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
                   {/* Compras */}
                   <div className="p-5 rounded-2xl bg-slate-800/50 border border-slate-700/60">
                     <div className="flex items-center justify-between text-rose-400 font-semibold text-xs uppercase tracking-wide mb-2">
@@ -5185,6 +5370,33 @@ export default function CrediFluxApp() {
                       </div>
                     </div>
                   </div>
+
+                  {/* Cambios (Movimientos físicos USD) */}
+                  <div className={`p-5 rounded-2xl border ${calcCambiosUSD >= 0 ? 'bg-sky-500/10 border-sky-500/30' : 'bg-rose-500/10 border-rose-500/30'}`}>
+                    <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide mb-2">
+                      <span className={calcCambiosUSD >= 0 ? 'text-sky-400' : 'text-rose-400'}>Cambios</span>
+                      <ArrowLeftRight className={`w-4 h-4 ${calcCambiosUSD >= 0 ? 'text-sky-400' : 'text-rose-400'}`} />
+                    </div>
+                    <div className="space-y-1">
+                      <div className={`text-2xl font-extrabold ${calcCambiosUSD >= 0 ? 'text-sky-300' : 'text-rose-400'}`}>
+                        {calcCambiosUSD >= 0 ? '+' : ''}${calcCambiosUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-sm font-semibold">USD</span>
+                      </div>
+                      <div className="text-sm font-bold text-slate-400">
+                        Registro de cambios <span className="text-xs font-normal text-slate-400">(USD)</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-5 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => { setPhysicalForm({ amountUSD: '', currency: 'USDT' }); setPhysicalMoveModal({ open: true, kind: 'menu' }); }}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold transition-colors"
+                  >
+                    <ArrowLeftRight className="w-4 h-4 text-emerald-400" />
+                    Registro de Cambios
+                  </button>
                 </div>
               </div>
 
@@ -5352,6 +5564,13 @@ export default function CrediFluxApp() {
                           <option value="venta">VENTA USDT</option>
                           <option value="compra">COMPRA USDT</option>
                         </select>
+                        <button
+                          type="button"
+                          onClick={() => setShowPhysicalHistory(true)}
+                          className="px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-xs text-slate-200 hover:text-white hover:border-emerald-500/40 font-semibold"
+                        >
+                          Historial Cambios
+                        </button>
                       </div>
                     </div>
 
@@ -5415,7 +5634,9 @@ export default function CrediFluxApp() {
                                   <td className="py-3 px-2 whitespace-nowrap">
                                     <span className={`px-2 py-0.5 rounded-lg text-xs font-bold ${isVenta ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
                                       }`}>
-                                      {isVenta ? 'VENTA USDT' : 'COMPRA USDT'}
+                                      {(tx.metadata?.channel === 'physical' || tx.ocrProvider === 'Fisico')
+                                        ? `${isVenta ? 'VENTA' : 'COMPRA'} ${(tx.metadata?.currency || tx.bankOrigin || 'FÍSICA')}`
+                                        : (isVenta ? 'VENTA USDT' : 'COMPRA USDT')}
                                     </span>
                                   </td>
                                   <td className="py-3 px-3 font-medium text-slate-200 whitespace-nowrap">
@@ -5484,6 +5705,187 @@ export default function CrediFluxApp() {
                   </div>
                 </div>
               </div>
+
+              {physicalMoveModal.open && (
+                <div role="dialog" aria-modal="true" aria-label="Registro de Cambios" tabIndex={-1} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+                  <div className={`w-full max-w-md ${settingsModalCls} border rounded-3xl p-5 shadow-2xl`}>
+                    <div className={`flex items-center justify-between pb-4 border-b ${settingsModalBorderCls}`}>
+                      <h3 className="font-bold text-base text-slate-200">
+                        {physicalMoveModal.kind === 'menu' ? 'Registro de Cambios' : physicalMoveModal.kind === 'compra' ? 'Compras fisicos' : 'Ventas fisicas'}
+                      </h3>
+                      <button type="button" onClick={() => setPhysicalMoveModal({ open: false, kind: 'menu' })} className="p-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-white">
+                        <X className="w-5 h-5" />
+                      </button>
+                    </div>
+
+                    {physicalMoveModal.kind === 'menu' ? (
+                      <div className="mt-4 grid grid-cols-1 gap-3">
+                        <button type="button" onClick={() => { setPhysicalForm({ amountUSD: '', currency: 'USDT' }); setPhysicalMoveModal({ open: true, kind: 'compra' }); }} className="w-full px-4 py-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 font-bold text-sm text-left">
+                          Compras fisicos
+                          <span className="block text-[11px] font-normal text-slate-400 mt-0.5">Registrar compra física en USD</span>
+                        </button>
+                        <button type="button" onClick={() => { setPhysicalForm({ amountUSD: '', currency: 'USDT' }); setPhysicalMoveModal({ open: true, kind: 'venta' }); }} className="w-full px-4 py-3 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 font-bold text-sm text-left">
+                          Ventas fisicas
+                          <span className="block text-[11px] font-normal text-slate-400 mt-0.5">Registrar venta física en USD</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <form className="mt-4 space-y-4" onSubmit={(e) => { e.preventDefault(); handleRegisterPhysicalMove(physicalMoveModal.kind); }}>
+                        <div>
+                          <label className="block text-slate-300 font-semibold mb-1 text-xs">
+                            {physicalMoveModal.kind === 'compra' ? 'Monto comprado (USD)' : 'Monto vendido (USD)'}
+                          </label>
+                          <input
+                            type="number"
+                            min="0.01"
+                            step="0.01"
+                            required
+                            value={physicalForm.amountUSD}
+                            onChange={(e) => setPhysicalForm(prev => ({ ...prev, amountUSD: e.target.value }))}
+                            className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`}
+                            placeholder="0.00"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-300 font-semibold mb-1 text-xs">{physicalMoveModal.kind === 'compra' ? 'Moneda' : 'Tipo (moneda/método)'}</label>
+                          <select
+                            required
+                            value={physicalForm.currency}
+                            onChange={(e) => setPhysicalForm(prev => ({ ...prev, currency: e.target.value }))}
+                            className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`}
+                          >
+                            <option value="USDT">USDT</option>
+                            <option value="Dólar físico">Dólar físico</option>
+                            <option value="Zelle">Zelle</option>
+                            <option value="Zinli">Zinli</option>
+                          </select>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 pt-2">
+                          <button type="button" onClick={() => setPhysicalMoveModal({ open: true, kind: 'menu' })} className="px-3 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-300 text-xs font-semibold">Atrás</button>
+                          <button type="submit" disabled={physicalSaving} className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-60 text-slate-950 text-xs font-bold inline-flex items-center gap-2">
+                            {physicalSaving && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                            {physicalSaving ? 'Registrando…' : 'Registrar'}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {showPhysicalHistory && (() => {
+                const physicalTxs = (ecommerceData.transactions || [])
+                  .filter(tx => tx?.metadata?.channel === 'physical' || tx?.ocrProvider === 'Fisico')
+                  .filter(tx => {
+                    const txDate = tx.date || (tx.createdAt ? tx.createdAt.slice(0, 10) : '');
+                    if (!txDate) return false;
+                    if (physicalHistoryPeriod === 'day') return txDate === physicalHistoryDate;
+                    if (physicalHistoryPeriod === 'month') return txDate.startsWith(physicalHistoryDate);
+                    if (physicalHistoryPeriod === 'year') return txDate.startsWith(physicalHistoryDate);
+                    return true;
+                  })
+                  .slice()
+                  .sort((a, b) => String(a.date || a.createdAt || '').localeCompare(String(b.date || b.createdAt || '')));
+                const compras = physicalTxs.filter(tx => tx.type === 'compra');
+                const ventas = physicalTxs.filter(tx => tx.type === 'venta');
+                const rows = Array.from({ length: Math.max(compras.length, ventas.length) }, (_, i) => ({ compra: compras[i] || null, venta: ventas[i] || null }));
+                const handleDeletePhysicalRow = async (row) => {
+                  if (!currentUser) return;
+                  if (checkIsExpired(currentUser)) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
+                  const ids = [row.compra?.id, row.venta?.id].filter(Boolean);
+                  if (ids.length === 0) return;
+                  if (!confirm('¿Eliminar esta fila del Historial Cambios? Se eliminarán los movimientos físicos de la fila y se recalcularán los KPIs.')) return;
+                  try {
+                    for (const id of ids) {
+                      const res = await fetch(`/api/ecommerce?id=${encodeURIComponent(id)}`, {
+                        method: 'DELETE',
+                        headers: { 'x-user-id': currentUser.id }
+                      });
+                      const data = await res.json().catch(() => ({}));
+                      if (data.licenseExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
+                      if (!res.ok || !data.success) throw new Error(data.error || 'Error al eliminar movimiento físico');
+                    }
+                    notify('Fila eliminada y cálculos actualizados');
+                  } catch (err) {
+                    notify(err?.message || 'Error al eliminar la fila', 'error');
+                  } finally {
+                    fetchAllData();
+                  }
+                };
+                return (
+                  <div role="dialog" aria-modal="true" aria-label="Historial Cambios" tabIndex={-1} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+                    <div className={`w-full max-w-5xl ${settingsModalCls} border rounded-3xl p-5 shadow-2xl max-h-[90dvh] overflow-y-auto`}>
+                      <div className={`flex flex-col gap-3 pb-4 border-b ${settingsModalBorderCls} md:flex-row md:items-center md:justify-between`}>
+                        <h3 className="font-bold text-base text-slate-200">Historial Cambios</h3>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex shrink-0 bg-slate-800 p-1 rounded-2xl border border-slate-700">
+                            <button type="button" onClick={() => { setPhysicalHistoryPeriod('day'); setPhysicalHistoryDate(new Date().toISOString().split('T')[0]); }} className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${physicalHistoryPeriod === 'day' ? 'bg-emerald-500 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'}`}>Día</button>
+                            <button type="button" onClick={() => { setPhysicalHistoryPeriod('month'); setPhysicalHistoryDate(new Date().toISOString().slice(0, 7)); }} className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${physicalHistoryPeriod === 'month' ? 'bg-emerald-500 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'}`}>Mes</button>
+                            <button type="button" onClick={() => { setPhysicalHistoryPeriod('year'); setPhysicalHistoryDate(new Date().getFullYear().toString()); }} className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${physicalHistoryPeriod === 'year' ? 'bg-emerald-500 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'}`}>Año</button>
+                          </div>
+                          {physicalHistoryPeriod === 'day' && (
+                            <input type="date" aria-label="Fecha historial cambios" value={physicalHistoryDate} onChange={(e) => setPhysicalHistoryDate(e.target.value)} className="px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-2" />
+                          )}
+                          {physicalHistoryPeriod === 'month' && (
+                            <input type="month" aria-label="Mes historial cambios" value={physicalHistoryDate} onChange={(e) => setPhysicalHistoryDate(e.target.value)} className="px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-2" />
+                          )}
+                          {physicalHistoryPeriod === 'year' && (
+                            <input type="number" aria-label="Año historial cambios" min="2020" max="2035" value={physicalHistoryDate} onChange={(e) => setPhysicalHistoryDate(e.target.value)} className="w-24 px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white font-mono focus:outline-none focus:ring-2" />
+                          )}
+                          <button type="button" onClick={() => setShowPhysicalHistory(false)} className="p-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-white">
+                            <X className="w-5 h-5" />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="mt-4 overflow-x-auto rounded-2xl border border-slate-800">
+                        <table className="w-full min-w-[860px] text-xs">
+                          <thead className="bg-slate-800/80 text-slate-400 uppercase tracking-wide font-semibold border-b border-slate-700/60">
+                            <tr>
+                              <th className="px-4 py-3 text-left whitespace-nowrap">Fecha compra</th>
+                              <th className="px-4 py-3 text-right whitespace-nowrap">Compra (USD)</th>
+                              <th className="px-4 py-3 text-left whitespace-nowrap">Moneda</th>
+                              <th className="px-4 py-3 text-left whitespace-nowrap border-l border-slate-700/60">Fecha venta</th>
+                              <th className="px-4 py-3 text-right whitespace-nowrap">Venta (USD)</th>
+                              <th className="px-4 py-3 text-left whitespace-nowrap">Moneda</th>
+                              <th className="px-4 py-3 text-center whitespace-nowrap border-l border-slate-700/60">Estado</th>
+                              <th className="px-4 py-3 text-center whitespace-nowrap">Acción</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-800 text-slate-300">
+                            {rows.length === 0 ? (
+                              <tr><td colSpan="8" className="px-4 py-10 text-center text-slate-400">No hay movimientos físicos registrados.</td></tr>
+                            ) : rows.map((row, idx) => (
+                              <tr key={row.compra?.id || row.venta?.id || idx} className="hover:bg-slate-800/40 transition-colors">
+                                <td className="px-4 py-3 whitespace-nowrap text-slate-300">{row.compra?.date || '—'}</td>
+                                <td className="px-4 py-3 whitespace-nowrap text-right font-semibold tabular-nums text-rose-400">{row.compra ? `$${Number(row.compra.amountUSD || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : <span className="text-slate-500">—</span>}</td>
+                                <td className="px-4 py-3 whitespace-nowrap text-slate-300">{row.compra?.metadata?.currency || row.compra?.bankOrigin || <span className="text-slate-500">—</span>}</td>
+                                <td className="px-4 py-3 whitespace-nowrap text-slate-300 border-l border-slate-800">{row.venta?.date || '—'}</td>
+                                <td className="px-4 py-3 whitespace-nowrap text-right font-semibold tabular-nums text-emerald-400">{row.venta ? `$${Number(row.venta.amountUSD || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : <span className="text-slate-500">—</span>}</td>
+                                <td className="px-4 py-3 whitespace-nowrap text-slate-300">{row.venta?.metadata?.currency || row.venta?.bankOrigin || <span className="text-slate-500">—</span>}</td>
+                                <td className="px-4 py-3 whitespace-nowrap text-center border-l border-slate-800">
+                                  <span className={`inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-bold ${row.compra && row.venta ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'}`}>
+                                    {row.compra && row.venta ? 'Par completo' : 'Pendiente'}
+                                  </span>
+                                </td>
+                                <td className="px-4 py-3 text-center whitespace-nowrap">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeletePhysicalRow(row)}
+                                    title="Eliminar fila"
+                                    className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           );
         })()}
@@ -7810,6 +8212,16 @@ export default function CrediFluxApp() {
                 if (installmentCountNum < paidCount) { notify(`Las cuotas no pueden ser menos a las ${paidCount} ya pagadas`, 'error'); return; }
                 if (totalBelowPaid) { notify(`El nuevo total no puede ser menor al monto ya abonado ($${paidAmount.toFixed(2)})`, 'error'); return; }
 
+                const paymentScheduleError = isEdit
+                  ? null
+                  : validatePaymentSchedule(draft.frequency, draft.paymentWeekday, draft.paymentDays);
+                if (paymentScheduleError) { notify(paymentScheduleError, 'error'); return; }
+                const paymentSchedule = normalizePaymentSchedule(
+                  draft.frequency,
+                  draft.paymentWeekday,
+                  draft.paymentDays
+                );
+
                 const condiciones = {
                   interestMode,
                   interestRate: rate,
@@ -7828,6 +8240,9 @@ export default function CrediFluxApp() {
                   principal: Number(base) || 0,
                   downPayment: down,
                   notes: draft.notes || '',
+                  // Calendario de cobro heredado del producto (o definido manualmente).
+                  paymentWeekday: paymentSchedule.paymentWeekday,
+                  paymentDays: paymentSchedule.paymentDays,
                   // Vincula el contrato con la solicitud pública aprobada.
                   leadId: draft.leadId || null,
                   ...condiciones
@@ -7907,6 +8322,8 @@ export default function CrediFluxApp() {
             perInstallment={perInstallment}
             saving={loanSaving}
             theme={{ modal: settingsModalCls, field: settingsFieldTheme, border: settingsModalBorderCls }}
+            title={draft.editingLeadId ? 'Editar solicitud' : 'Nuevo financiamiento'}
+            submitLabel="Generar Contrato"
           />
         );
       })()}
@@ -8370,23 +8787,44 @@ export default function CrediFluxApp() {
                   notify(SUPPORT_CONTACT_TEXT, 'error');
                   return;
                 }
+                const paymentFrequency = productFormPaymentFrequency || '';
+                const paymentDaysValue = paymentFrequency === 'quincenal'
+                  ? productFormPaymentDays
+                  : paymentFrequency === 'mensual'
+                    ? [productFormPaymentDays[0]]
+                    : [];
+                const paymentWeekday = paymentFrequency === 'semanal' && productFormPaymentWeekday !== ''
+                  ? Number(productFormPaymentWeekday)
+                  : null;
+                const scheduleError = validatePaymentSchedule(paymentFrequency, paymentWeekday, paymentDaysValue);
+                if (scheduleError) {
+                  notify(scheduleError, 'error');
+                  return;
+                }
+                const paymentSchedule = normalizePaymentSchedule(
+                  paymentFrequency,
+                  paymentWeekday,
+                  paymentDaysValue
+                );
                 const fd = new FormData(e.currentTarget);
                 const rawCost = fd.get('costPrice');
                 const installmentRates = {};
                 for (const c of PRODUCT_INSTALLMENT_TERMS) {
                   const rateVal = Number(fd.get(`rate_${c}`));
                   const finalPrice = computeInstallmentSalePrice(rawCost, rateVal);
-                  if (Number.isFinite(rateVal) && rateVal > 0 && finalPrice > 0) {
+                  // El efectivo no tiene costo base, así que su precio final es 0;
+                  // aun así debe conservar las tasas para poder ofrecer cuotas.
+                  if (Number.isFinite(rateVal) && rateVal > 0 && (finalPrice > 0 || productFormIsCash)) {
                     installmentRates[String(c)] = Number(rateVal.toFixed(2));
                   }
                 }
                 const rawCostNum = Number(productFormCost);
                 const bcvDayRate = Number(dolarRates?.oficial) || 0;
                 const p2pSysRate = Number(dolarRates?.p2pAverage) || 0;
-                const effectiveCostPrice =
-                  productFormIsUsdt && rawCostNum > 0 && bcvDayRate > 0 && p2pSysRate > 0
-                    ? Number(((rawCostNum * p2pSysRate) / bcvDayRate).toFixed(2))
-                    : fd.get('costPrice');
+                const isUsdtPurchase = productFormIsUsdt && rawCostNum > 0 && bcvDayRate > 0 && p2pSysRate > 0;
+                const effectiveCostPrice = isUsdtPurchase
+                  ? Number(((rawCostNum * p2pSysRate) / bcvDayRate).toFixed(2))
+                  : fd.get('costPrice');
                 const payload = {
                   id: productModal.data?.id,
                   name: fd.get('name'),
@@ -8395,6 +8833,18 @@ export default function CrediFluxApp() {
                   isCash: productFormIsCash,
                   isActive: productFormIsActive,
                   installmentRates,
+                  ...paymentSchedule,
+                  metadata: {
+                    ...(productModal.data?.metadata && typeof productModal.data.metadata === 'object' ? productModal.data.metadata : {}),
+                    purchase: isUsdtPurchase
+                      ? {
+                          currency: 'USDT',
+                          originalCost: rawCostNum,
+                          bcvRate: bcvDayRate,
+                          p2pRate: p2pSysRate,
+                        }
+                      : null,
+                  },
                 };
 
                 const res = await fetch('/api/products', {
@@ -8595,6 +9045,130 @@ export default function CrediFluxApp() {
                   })}
                 </div>
               </div>
+
+              <div className="rounded-xl border border-slate-700/80 bg-slate-900/40 p-3 space-y-3">
+                <div>
+                  <label htmlFor="productPaymentFrequency" className="block text-slate-300 font-semibold mb-1">
+                    Fecha de pago
+                  </label>
+                  <select
+                    id="productPaymentFrequency"
+                    value={productFormPaymentFrequency}
+                    onChange={(e) => {
+                      const nextFrequency = e.target.value;
+                      setProductFormPaymentFrequency(nextFrequency);
+                      // Limpia los valores que dejan de aplicar para no enviar datos residuales.
+                      setProductFormPaymentWeekday('');
+                      setProductFormPaymentDays(['', '']);
+                    }}
+                    className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`}
+                  >
+                    <option value="">Selecciona una frecuencia</option>
+                    {PAYMENT_FREQUENCIES.map((frequency) => (
+                      <option key={frequency.value} value={frequency.value}>
+                        {frequency.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {productFormPaymentFrequency === 'semanal' && (
+                  <div>
+                    <label htmlFor="productPaymentWeekday" className="block text-slate-300 font-semibold mb-1">
+                      Día de cobro semanal *
+                    </label>
+                    <select
+                      id="productPaymentWeekday"
+                      required
+                      value={productFormPaymentWeekday}
+                      onChange={(e) => setProductFormPaymentWeekday(e.target.value)}
+                      className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`}
+                    >
+                      <option value="">Selecciona el día</option>
+                      {PAYMENT_WEEKDAYS.map((weekday) => (
+                        <option key={weekday.value} value={weekday.value}>
+                          {weekday.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {productFormPaymentFrequency === 'quincenal' && (
+                  <div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label htmlFor="productPaymentDay1" className="block text-slate-300 font-semibold mb-1">
+                          Primer día de cobro *
+                        </label>
+                        <input
+                          id="productPaymentDay1"
+                          type="number"
+                          min="1"
+                          max="31"
+                          required
+                          value={productFormPaymentDays[0]}
+                          onChange={(e) =>
+                            setProductFormPaymentDays((prev) => [e.target.value, prev[1] ?? ''])
+                          }
+                          placeholder="1"
+                          className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`}
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="productPaymentDay2" className="block text-slate-300 font-semibold mb-1">
+                          Segundo día de cobro *
+                        </label>
+                        <input
+                          id="productPaymentDay2"
+                          type="number"
+                          min="1"
+                          max="31"
+                          required
+                          value={productFormPaymentDays[1] ?? ''}
+                          onChange={(e) =>
+                            setProductFormPaymentDays((prev) => [prev[0] ?? '', e.target.value])
+                          }
+                          placeholder="15"
+                          className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`}
+                        />
+                      </div>
+                    </div>
+                    <p className="mt-2 text-[11px] text-slate-400">
+                      Deben ser días distintos, entre 1 y 31.
+                    </p>
+                  </div>
+                )}
+
+                {productFormPaymentFrequency === 'mensual' && (
+                  <div>
+                    <label htmlFor="productPaymentDay1" className="block text-slate-300 font-semibold mb-1">
+                      Día de cobro del mes *
+                    </label>
+                    <input
+                      id="productPaymentDay1"
+                      type="number"
+                      min="1"
+                      max="31"
+                      required
+                      value={productFormPaymentDays[0]}
+                      onChange={(e) =>
+                        setProductFormPaymentDays((prev) => [e.target.value, prev[1] ?? ''])
+                      }
+                      placeholder="15"
+                      className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`}
+                    />
+                  </div>
+                )}
+
+                {productFormPaymentFrequency && (
+                  <p className="text-[11px] text-slate-400 leading-relaxed">
+                    Si el día elegido no existe en un mes más corto (por ejemplo, 29–31 en febrero),
+                    el cobro se ajusta automáticamente al último día de ese mes.
+                  </p>
+                )}
+              </div>
+
               <div className="pt-2 flex justify-end gap-2">
                 <button
                   type="button"

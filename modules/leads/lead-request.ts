@@ -113,6 +113,9 @@ export function computeLeadEstimate(
     ? round2(Math.max(0, computeInstallmentSalePrice(principal, interestRate) - principal))
     : round2(interestPerInstallment * (cash ? count : 1));
   const totalAmount = round2(principal + interestAmount - down);
+  const rawBase = count > 0 ? totalAmount / count : totalAmount;
+  let regularInstallment = Math.ceil(rawBase - 1e-9);
+  if (regularInstallment * (count - 1) > totalAmount + 1e-9) regularInstallment = Math.floor(rawBase);
   return {
     quantity: qty,
     principal,
@@ -123,7 +126,7 @@ export function computeLeadEstimate(
     downPayment: down,
     financedAmount: totalAmount,
     installmentCount: count,
-    installmentAmount: round2(totalAmount / count),
+    installmentAmount: round2(regularInstallment),
   };
 }
 

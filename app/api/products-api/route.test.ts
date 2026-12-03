@@ -177,6 +177,125 @@ describe('POST /api/products-api', () => {
     expect((await res.json()).error).toBe('El nombre del producto es obligatorio')
     expect(mocks.saveStateForRequest).not.toHaveBeenCalled()
   })
+
+  it('persiste la programación de pago semanal y limpia días residuales', async () => {
+    mocks.getStateForRequest.mockResolvedValue(makeDb())
+
+    const res: any = await POST(postRequest({
+      name: 'Laptop',
+      costPrice: 100,
+      paymentFrequency: 'semanal',
+      paymentWeekday: 4,
+      paymentDays: [10, 25],
+    }))
+    const body = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(body.product).toMatchObject({
+      paymentFrequency: 'semanal',
+      paymentWeekday: 4,
+      paymentDays: [],
+    })
+  })
+
+  it('persiste los dos días del cobro quincenal', async () => {
+    mocks.getStateForRequest.mockResolvedValue(makeDb())
+
+    const res: any = await POST(postRequest({
+      name: 'Moto',
+      costPrice: 100,
+      paymentFrequency: 'quincenal',
+      paymentDays: ['5', '20'],
+      paymentWeekday: 2,
+    }))
+    const body = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(body.product).toMatchObject({
+      paymentFrequency: 'quincenal',
+      paymentWeekday: null,
+      paymentDays: [5, 20],
+    })
+  })
+
+  it('rechaza días inválidos o repetidos según la frecuencia', async () => {
+    mocks.getStateForRequest.mockResolvedValue(makeDb())
+
+    const sameDays: any = await POST(postRequest({
+      name: 'Moto',
+      costPrice: 100,
+      paymentFrequency: 'quincenal',
+      paymentDays: [5, 5],
+    }))
+    expect(sameDays.status).toBe(400)
+    expect((await sameDays.json()).error).toMatch(/diferentes/i)
+
+    const missingWeekday: any = await POST(postRequest({
+      name: 'Laptop',
+      costPrice: 100,
+      paymentFrequency: 'semanal',
+    }))
+    expect(missingWeekday.status).toBe(400)
+    expect((await missingWeekday.json()).error).toMatch(/semana/i)
+
+    const outOfRange: any = await POST(postRequest({
+      name: 'Tablet',
+      costPrice: 100,
+      paymentFrequency: 'mensual',
+      paymentDays: [32],
+    }))
+    expect(outOfRange.status).toBe(400)
+    expect(mocks.saveStateForRequest).not.toHaveBeenCalled()
+  })
+
+  it('al editar sin enviar la programación conserva la existente', async () => {
+    const db: any = makeDb()
+    db.products[0] = {
+      ...db.products[0],
+      paymentFrequency: 'mensual',
+      paymentWeekday: null,
+      paymentDays: [15],
+    }
+    mocks.getStateForRequest.mockResolvedValue(db)
+
+    const res: any = await POST(postRequest({ id: 'prod_1', name: 'Laptop', costPrice: 500 }))
+    const body = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(body.product).toMatchObject({
+      paymentFrequency: 'mensual',
+      paymentWeekday: null,
+      paymentDays: [15],
+    })
+  })
+
+  it('permite limpiar la programación enviando una frecuencia vacía', async () => {
+    const db: any = makeDb()
+    db.products[0] = {
+      ...db.products[0],
+      paymentFrequency: 'mensual',
+      paymentWeekday: null,
+      paymentDays: [15],
+    }
+    mocks.getStateForRequest.mockResolvedValue(db)
+
+    const res: any = await POST(postRequest({
+      id: 'prod_1',
+      name: 'Laptop',
+      costPrice: 500,
+      paymentFrequency: '',
+      paymentWeekday: null,
+      paymentDays: [],
+    }))
+    const body = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(body.product).toMatchObject({
+      paymentFrequency: null,
+      paymentWeekday: null,
+      paymentDays: [],
+    })
+  })
 })
 
 describe('DELETE /api/products-api', () => {

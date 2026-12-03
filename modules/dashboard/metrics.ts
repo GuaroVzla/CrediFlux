@@ -94,7 +94,10 @@ export function computeDashboardMetrics(input: DashboardMetricsInput) {
   })();
 
   const filteredPayments = payments.filter((p: any) => inDashPeriod(p.date || p.createdAt));
-  const filteredEcomTxs = ecommerceTransactions.filter((t: any) => inDashPeriod(t.date || t.createdAt));
+  const isPhysicalEcom = (t: any) => t?.metadata?.channel === 'physical' || t?.ocrProvider === 'Fisico';
+  const filteredEcomTxsAll = ecommerceTransactions.filter((t: any) => inDashPeriod(t.date || t.createdAt));
+  const filteredEcomTxs = filteredEcomTxsAll.filter((t: any) => !isPhysicalEcom(t));
+  const filteredPhysicalEcomTxs = filteredEcomTxsAll.filter((t: any) => isPhysicalEcom(t));
   const filteredLoansMoney = loans.filter(
     (l: any) => l && l.type === 'dinero' && inDashPeriod(l.createdAt || l.startDate),
   );
@@ -143,24 +146,39 @@ export function computeDashboardMetrics(input: DashboardMetricsInput) {
 
   // --- Ganancias netas ---
   const loansById = loans.reduce((acc: Record<string, any>, l: any) => { acc[l.id] = l; return acc; }, {});
-  const recoveredCapitalByLoan: Record<string, number> = {};
-  filteredPayments.forEach((p: any) => {
+  const isCapitalLoan = (loan: any) => loan && (loan.type === 'dinero' || loan.type === 'producto');
+
+  // Capital recuperado por préstamo (histórico completo, acotado al capital invertido).
+  const recoveredCapitalByLoanAll: Record<string, number> = {};
+  payments.forEach((p: any) => {
     const loan = loansById[p.loanId];
-    if (!loan || loan.type !== 'dinero') return;
+    if (!isCapitalLoan(loan)) return;
     const disbursed = loanFinancedUsd(loan);
     if (disbursed <= 0) return;
     const capitalPart = paymentRecoveredCapitalUsd(loan, p);
     if (capitalPart <= 0) return;
-    const previous = recoveredCapitalByLoan[loan.id] || 0;
-    recoveredCapitalByLoan[loan.id] = Math.min(disbursed, previous + capitalPart);
+    const previous = recoveredCapitalByLoanAll[loan.id] || 0;
+    recoveredCapitalByLoanAll[loan.id] = Math.min(disbursed, previous + capitalPart);
   });
-  const capitalPrestamosRecuperadoUsd = Object.values(recoveredCapitalByLoan)
+
+  // Recuperación de capital del período (para flujo neto) y ganancia del período.
+  const recoveredCapitalByLoanPeriod: Record<string, number> = {};
+  let gananciaFinUsd = 0;
+  filteredPayments.forEach((p: any) => {
+    const loan = loansById[p.loanId];
+    if (isCapitalLoan(loan)) {
+      const disbursed = loanFinancedUsd(loan);
+      const before = recoveredCapitalByLoanPeriod[loan.id] || 0;
+      const capitalPart = Math.min(Math.max(0, paymentRecoveredCapitalUsd(loan, p)), Math.max(0, disbursed - before));
+      recoveredCapitalByLoanPeriod[loan.id] = before + capitalPart;
+      gananciaFinUsd += Math.max(0, (Number(p.amount) || 0) - capitalPart);
+      return;
+    }
+    gananciaFinUsd += paymentRealizedProfitUsd(loan, p);
+  });
+  const capitalPrestamosRecuperadoUsd = Object.values(recoveredCapitalByLoanPeriod)
     .reduce((sum, value) => sum + value, 0);
 
-  const gananciaFinUsd = filteredPayments.reduce(
-    (sum: number, p: any) => sum + paymentRealizedProfitUsd(loansById[p.loanId], p),
-    0,
-  );
   const gananciaFinBs = toBs(gananciaFinUsd);
   const ecomVentasUsdPeriodo = filteredEcomTxs.filter((t: any) => t.type === 'venta').reduce((s: number, t: any) => s + (Number(t.amountUSD) || 0), 0);
   const ecomVentasBsPeriodo = filteredEcomTxs.filter((t: any) => t.type === 'venta').reduce((s: number, t: any) => s + (Number(t.amountBs) || 0), 0);
@@ -168,11 +186,18 @@ export function computeDashboardMetrics(input: DashboardMetricsInput) {
   const gananciaEcomBs = ecomVentasBsPeriodo - egresoComprasEcomBs;
   const totalGananciasUsd = gananciaFinUsd + gananciaEcomUsd;
   const totalGananciasBs = gananciaFinBs + gananciaEcomBs;
+  const cambiosEcomUsd = filteredPhysicalEcomTxs.reduce((sum: number, t: any) => {
+    const usd = Number(t.amountUSD) || 0;
+    return sum + (t.type === 'venta' ? usd : -usd);
+  }, 0);
+  const cambiosEcomBs = toBs(cambiosEcomUsd);
+  const rendimientoUsd = totalGananciasUsd + cambiosEcomUsd;
+  const rendimientoBs = totalGananciasBs + cambiosEcomBs;
 
   // --- KPIs principales ---
   const entradasPeriodoUsd = ingresoPagosFinUsd + ecomVentasUsdPeriodo;
   const flujoNetoUsd = entradasPeriodoUsd - capitalPrestamosRecuperadoUsd - totalEgresosUsd;
-  const roiGlobal = netCapital > 0 ? (totalGananciasUsd / netCapital) * 100 : 0;
+  const roiGlobal = netCapital > 0 ? (rendimientoUsd / netCapital) * 100 : 0;
   const activeLoansKpi = loans.filter(
     (l: any) => l && !l.archived && l.status !== 'completado' && l.status !== 'archivado',
   );
@@ -182,11 +207,13 @@ export function computeDashboardMetrics(input: DashboardMetricsInput) {
   );
 
   // --- Capital operativo ---
+  // Capital comprometido en calle: dinero desembolsado + costo financiado de productos.
   const desembolsosPrestamosUsd = loans
-    .filter((l: any) => l && l.type === 'dinero')
+    .filter((l: any) => isCapitalLoan(l))
     .reduce((sum: number, l: any) => sum + Math.max(0, loanFinancedUsd(l)), 0);
-  const recuperacionesCapitalUsd = payments
-    .reduce((sum: number, p: any) => sum + Math.max(0, paymentRecoveredCapitalUsd(loansById[p.loanId], p)), 0);
+  // Recuperación histórica completa, acotada por préstamo al capital invertido.
+  const recuperacionesCapitalUsd = Object.values(recoveredCapitalByLoanAll)
+    .reduce((sum: number, value) => sum + Math.max(0, Number(value) || 0), 0);
   const inventarioUsd = products
     .reduce((sum: number, p: any) => sum + Math.max(0, Number(p.costPrice) || 0) * Math.max(0, Number(p.stock) || 0), 0);
   const comprasEcomAcumuladasUsd = ecommerceTransactions
@@ -246,6 +273,10 @@ export function computeDashboardMetrics(input: DashboardMetricsInput) {
     gananciaEcomBs,
     totalGananciasUsd,
     totalGananciasBs,
+    cambiosEcomUsd,
+    cambiosEcomBs,
+    rendimientoUsd,
+    rendimientoBs,
     entradasPeriodoUsd,
     flujoNetoUsd,
     roiGlobal,

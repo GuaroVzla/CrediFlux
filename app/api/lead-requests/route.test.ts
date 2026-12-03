@@ -378,4 +378,36 @@ describe('/api/lead-requests', () => {
     }))
     expect(denied.status).toBe(403)
   })
+
+  it('actualiza una solicitud pendiente en modo edición sin crear financiamiento', async () => {
+    const db = makeDb([makeLead({ id: 'lead_1', status: 'pendiente', productId: 'prod_1' })])
+    mocks.getStateForRequest.mockResolvedValue(db)
+
+    const res: any = await PATCH(new Request('http://localhost/api/lead-requests', {
+      method: 'PATCH',
+      body: JSON.stringify({
+        id: 'lead_1',
+        action: 'update',
+        productId: 'prod_1',
+        clientId: 'cli_1',
+        principal: 900,
+        downPayment: 100,
+        interestRate: 10,
+        installmentCount: 4,
+        frequency: 'quincenal',
+        paymentWeekday: null,
+        paymentDays: [5, 20],
+        notes: 'Editada',
+      }),
+    }))
+    const body = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(body.success).toBe(true)
+    expect(body.lead.principal).toBe(1000) // producto físico: costo * cantidad
+    expect(body.lead.downPayment).toBe(100)
+    expect(body.lead.notes).toBe('Editada')
+    expect(body.lead.metadata).toMatchObject({ frequency: 'quincenal', paymentDays: [5, 20] })
+    expect(mocks.saveStateForRequest).toHaveBeenCalled()
+  })
 })

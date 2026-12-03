@@ -3,6 +3,10 @@ import {
   checkWritePermission, getRequestUser, canAccessRecord,
   getStateForRequest, getPartialStateForRequest, saveStateForRequest, buildProductsBody, normalizeDashboardState,
 } from '@/modules/products/service';
+import {
+  normalizePaymentSchedule,
+  validatePaymentSchedule,
+} from '@/modules/products/payment-schedule';
 
 export async function GET(request) {
   try {
@@ -33,11 +37,19 @@ export async function POST(request) {
     }
 
     const body = await request.json();
-    const { id, name, category, costPrice, salePrice, stock, profitMarginPercent, manualSalePrice, installmentRates, isCash, isActive } = body;
+    const { id, name, category, costPrice, salePrice, stock, profitMarginPercent, manualSalePrice, installmentRates, isCash, isActive, paymentFrequency, paymentWeekday, paymentDays, metadata } = body;
 
     if (!name || !String(name).trim()) {
       return NextResponse.json({ success: false, error: 'El nombre del producto es obligatorio' }, { status: 400 });
     }
+
+    const scheduleError = validatePaymentSchedule(paymentFrequency, paymentWeekday, paymentDays);
+    if (scheduleError) {
+      return NextResponse.json({ success: false, error: scheduleError }, { status: 400 });
+    }
+    const paymentSchedule = normalizePaymentSchedule(paymentFrequency, paymentWeekday, paymentDays);
+    const scheduleProvided =
+      paymentFrequency !== undefined || paymentWeekday !== undefined || paymentDays !== undefined;
 
     const hasNumber = (value) =>
       value !== undefined && value !== null && value !== '' && Number.isFinite(Number(value));
@@ -100,6 +112,17 @@ export async function POST(request) {
         stock: Number.isFinite(Number(stock)) ? Number(stock) : (prev.stock || 0),
         isActive: isActive !== undefined ? Boolean(isActive) : (prev.isActive !== false),
         installmentRates: normalizeInstallmentRates(installmentRates, prev.installmentRates),
+        ...(scheduleProvided
+          ? {
+              paymentFrequency: paymentSchedule.paymentFrequency,
+              paymentWeekday: paymentSchedule.paymentWeekday,
+              paymentDays: paymentSchedule.paymentDays,
+            }
+          : {}),
+        metadata: {
+          ...(prev.metadata && typeof prev.metadata === 'object' ? prev.metadata : {}),
+          ...(metadata && typeof metadata === 'object' ? metadata : {}),
+        },
       };
       await saveStateForRequest(request, db);
       return NextResponse.json({ success: true, message: 'Producto actualizado', product: db.products[idx] });
@@ -130,6 +153,10 @@ export async function POST(request) {
         stock: Number.isFinite(Number(stock)) ? Number(stock) : 0,
         isActive: isActive !== undefined ? Boolean(isActive) : true,
         installmentRates: normalizeInstallmentRates(installmentRates),
+        paymentFrequency: paymentSchedule.paymentFrequency,
+        paymentWeekday: paymentSchedule.paymentWeekday,
+        paymentDays: paymentSchedule.paymentDays,
+        metadata: metadata && typeof metadata === 'object' ? metadata : {},
         createdAt: new Date().toISOString()
       };
       db.products.unshift(newProduct);

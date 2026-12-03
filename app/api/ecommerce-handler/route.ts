@@ -64,6 +64,61 @@ export async function POST(request: Request) {
     // BCV rate sent from frontend state (dolarRates.oficial)
     const bcvRate = Number(formData.get('bcvRate')) || 0;
 
+    // Movimiento físico: sin OCR, sin Bs, monto en USD + moneda.
+    const isPhysical = String(formData.get('physical') || '') === 'true';
+    if (isPhysical) {
+      const PHYSICAL_CURRENCIES = ['USDT', 'Dólar físico', 'Zelle', 'Zinli'];
+      const amountUSD = Number(Number(formData.get('amountUSD') || 0).toFixed(2));
+      const currency = String(formData.get('currency') || '').trim();
+      const date = String(formData.get('date') || '').trim() || new Date().toISOString().split('T')[0];
+
+      if (type !== 'venta' && type !== 'compra') {
+        return NextResponse.json({ success: false, error: 'Tipo de operación inválido.' }, { status: 400 });
+      }
+      if (!Number.isFinite(amountUSD) || amountUSD <= 0) {
+        return NextResponse.json({ success: false, error: 'El monto en USD debe ser mayor a cero.' }, { status: 400 });
+      }
+      if (!PHYSICAL_CURRENCIES.includes(currency)) {
+        return NextResponse.json({ success: false, error: 'Selecciona una moneda válida.' }, { status: 400 });
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        return NextResponse.json({ success: false, error: 'La fecha debe tener formato YYYY-MM-DD.' }, { status: 400 });
+      }
+
+      const ownerId = currentUser.id;
+      const newTransaction = {
+        id: 'ecom_' + Date.now(),
+        userId: ownerId,
+        type,
+        date,
+        bankOrigin: currency,
+        bankDestination: '',
+        reference: `FIS-${Date.now().toString().slice(-6)}`,
+        amountBs: 0,
+        amountUSD,
+        bcvRate: 0,
+        receiptUrl: null,
+        manual: true,
+        rawOcr: null,
+        ocrProvider: 'Fisico',
+        metadata: { channel: 'physical', currency },
+        createdAt: new Date().toISOString()
+      };
+
+      if (!db.ecommerce) db.ecommerce = [];
+      db.ecommerce.push(newTransaction);
+      const saved = await saveStateForRequest(request, db);
+      if (!saved) {
+        return NextResponse.json({ success: false, error: 'No se pudo guardar el movimiento físico.' }, { status: 500 });
+      }
+      return NextResponse.json({
+        success: true,
+        message: `Movimiento físico ${type === 'compra' ? 'de compra' : 'de venta'} registrado`,
+        transaction: newTransaction,
+        persistence: persistenceInfo(),
+      });
+    }
+
     const manualRef = formData.get('reference');
     const manualDate = formData.get('date');
     const isManual = String(formData.get('manual') || '') === 'true';

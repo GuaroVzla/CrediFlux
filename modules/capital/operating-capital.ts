@@ -23,9 +23,9 @@
 
 export interface OperatingCapitalInput {
   netCapital?: unknown;
-  /** Efectivo realmente entregado en financiamientos de dinero. */
+  /** Capital comprometido en calle: efectivo desembolsado (dinero) + costo financiado de productos. */
   disbursedLoans?: unknown;
-  /** Capital devuelto por los clientes (abonos a monto base). */
+  /** Capital devuelto por los clientes (abonos/pagos aplicados al capital invertido). */
   recoveredPrincipal?: unknown;
   /** costPrice × stock de los productos físicos. */
   inventoryCost?: unknown;

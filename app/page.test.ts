@@ -65,14 +65,15 @@ describe('M-009: page.jsx — invariantes de paginación y sesión', () => {
 
   it('usa el mismo layout compacto para el registro de nuevo financiamiento', () => {
     expect(source).toContain('<LoanCreateModal')
-    expect(loanCreateModalSource).toContain('max-w-3xl')
+    expect(loanCreateModalSource).toContain('max-w-4xl')
     expect(loanCreateModalSource).toContain('Datos principales')
     expect(loanCreateModalSource).toContain('Cálculos y montos')
     expect(loanCreateModalSource).toContain('Condiciones de pago')
     expect(loanCreateModalSource).toContain('Resumen financiero')
     expect(loanCreateModalSource).toContain('Generar Contrato')
     expect(loanCreateModalSource).toContain('tabular-nums')
-    expect(loanCreateModalSource).toContain('sm:grid-cols-2')
+    expect(loanCreateModalSource).toContain('lg:grid-cols-[minmax(0,1fr)_300px]')
+    expect(loanCreateModalSource).toContain('lg:sticky')
   })
 
   it('envía el producto DINERO al registrar y mantiene visible el efectivo sin stock', () => {
@@ -83,6 +84,8 @@ describe('M-009: page.jsx — invariantes de paginación y sesión', () => {
     expect(source).toContain('isCashProduct(p) || (Number(p.stock) || 0) > 0')
     // El catálogo del modal de nuevo financiamiento incluye el efectivo sin stock.
     expect(source).toMatch(/const availableProducts = \(products \|\| \[\]\)\.filter\(p =>\s*isCashProduct\(p\)\s*\|\| \(Number\(p\.stock\) \|\| 0\) > 0\s*\|\| productItems\.some/)
+    // DINERO no tiene costo base: sus tasas deben guardarse aunque el precio final sea 0.
+    expect(source).toContain('(finalPrice > 0 || productFormIsCash)')
     expect(source).toContain('fetchAllData();')
   })
 
@@ -112,13 +115,16 @@ describe('M-009: page.jsx — invariantes de paginación y sesión', () => {
   })
 
   it('usa una tabla de productos compacta con columnas fijas y estados vacíos/de carga', () => {
-    expect(source).toContain('w-full min-w-[880px] table-fixed text-left text-xs')
+    expect(source).toContain('w-full table-fixed text-left text-xs')
+    expect(source).not.toContain('min-w-[880px]')
     expect(source).toContain('text-[10px] font-bold uppercase tracking-wide')
     expect(source).toContain('truncate text-xs font-semibold leading-tight')
     expect(source).toContain('tabular-nums')
     expect(source).toContain('+{hiddenPlans}')
     expect(source).toContain('product-skeleton-')
-    expect(source).toContain('colSpan={7}')
+    expect(source).toContain('colSpan={8}')
+    expect(source).toContain('Fecha de pago')
+    expect(source).toContain('productPaymentScheduleSummary')
     expect(source).toContain('hover:bg-slate-800/40')
     expect(source).toContain('hover:bg-slate-50')
   })
@@ -186,7 +192,8 @@ describe('M-009: page.jsx — invariantes de paginación y sesión', () => {
 
     expect(dashboardMetricsSource).toContain("import { computeOperatingCapital } from '@/modules/capital/operating-capital'")
     expect(dashboardMetricsSource).toContain('const desembolsosPrestamosUsd = loans')
-    expect(dashboardMetricsSource).toContain('const recuperacionesCapitalUsd = payments')
+    expect(dashboardMetricsSource).toContain("loan.type === 'producto'")
+    expect(dashboardMetricsSource).toContain('const recuperacionesCapitalUsd = Object.values(recoveredCapitalByLoanAll)')
     expect(dashboardMetricsSource).toContain('const inventarioUsd = products')
     expect(dashboardMetricsSource).toContain('const comprasEcomAcumuladasUsd = ecommerceTransactions')
     expect(dashboardMetricsSource).toContain('const ventasEcomAcumuladasUsd = ecommerceTransactions')
@@ -232,8 +239,9 @@ describe('M-009: page.jsx — invariantes de paginación y sesión', () => {
     expect(source).toContain('resLeads = dashboard.leads')
     expect(source).toContain('setLeads(resLeads.leads || [])')
     expect(source).toContain('Solicitudes pendientes ({pendingLeadCount})')
-    expect(source).toContain("handleLeadDecision(lead, 'approve')")
     expect(source).toContain("handleLeadDecision(lead, 'reject')")
+    expect(source).toContain("handleEditLead(lead)")
+    expect(source).toContain("handleLeadDecision(lead, 'approve')")
     expect(source).toContain("fetch('/api/lead-requests'")
     expect(source).toContain('leadId: lead.id')
     expect(source).toContain('leadId: draft.leadId || null')
@@ -246,7 +254,8 @@ describe('M-009: page.jsx — invariantes de paginación y sesión', () => {
     expect(source).toContain('const freshData = await fetchAllData()')
     expect(source).toContain('return { clients: Array.isArray(resClients?.clients) ? resClients.clients : [] }')
     expect(source).toContain('const preselectedClient = resolveApprovedClient(approvedClient, freshData?.clients, lead.dni)')
-    expect(source).toContain("clientId: preselectedClient?.id || approvedClient?.id || lead.clientId || ''")
+    expect(source).toContain("const clientId = preselectedClient?.id || approvedClient?.id || lead.clientId || ''")
+    expect(source).toContain("const loanPayload = buildLeadLoanPayload(lead, clientId, product)")
     expect(source).toContain("clientId: '', type: 'producto'")
   })
 

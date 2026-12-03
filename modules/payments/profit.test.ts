@@ -38,19 +38,22 @@ describe('ganancia neta por pago — dinero', () => {
 describe('ganancia neta por pago — productos', () => {
   const productLoan = {
     type: 'producto',
-    totalAmount: 600,
-    financedAmount: 600,
-    principal: 500,
+    totalAmount: 300,
+    financedAmount: 200,
+    principal: 200,
     downPayment: 0,
     stats: { projectedProfit: 100 },
   }
 
-  it('prorratea la ganancia proyectada sobre cada pago', () => {
-    expect(paymentRealizedProfitUsd(productLoan, { amount: 300 })).toBeCloseTo(50, 2)
+  it('reintegra primero el capital invertido y luego la ganancia', () => {
+    expect(paymentRecoveredCapitalUsd(productLoan, { amount: 50 })).toBe(50)
+    expect(paymentRealizedProfitUsd(productLoan, { amount: 50 }, 0)).toBe(0)
+    expect(paymentRealizedProfitUsd(productLoan, { amount: 50 }, 200)).toBe(50)
   })
 
-  it('no marca capital recuperado para productos', () => {
-    expect(paymentRecoveredCapitalUsd(productLoan, { amount: 300 })).toBe(0)
+  it('no recupera más capital que el invertido (el llamador acota por acumulado)', () => {
+    expect(paymentRecoveredCapitalUsd(productLoan, { amount: 50 })).toBe(50)
+    expect(paymentRealizedProfitUsd(productLoan, { amount: 50 }, 180)).toBe(30)
   })
 })
 

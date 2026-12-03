@@ -7,6 +7,12 @@ import { isSupabaseConfigured } from '@/server/supabase/env';
 import { profileToLegacyUser, resolveRequestAuth, type RequestAuth } from '@/server/auth/request-auth';
 import { decryptStateSecretsInMemory, encryptStateSecretsAtRest } from '@/server/security/security.js';
 import { normalizeTrustConfig } from '@/modules/trust/service.js';
+import {
+  normalizePaymentDays,
+  normalizePaymentFrequency,
+  normalizePaymentSchedule,
+  normalizePaymentWeekday,
+} from '@/modules/products/payment-schedule';
 import { readGlobalOcrConfigDto } from '@/server/ocr/global-config';
 import { computeLoanStatus, getRequestUser } from '@/shared/lib/db.js';
 import {
@@ -102,11 +108,11 @@ const SCOPED_COLUMNS: Record<string, string> = {
   clients: 'id, user_id, name, dni, phone, address, trust_level, credit_limit, notes, is_active, created_at, updated_at',
   lead_requests: 'id, user_id, name, dni, phone, address, product_id, product_name, quantity, down_payment, installment_count, interest_rate, principal, estimated_total, estimated_installment, status, notes, decided_at, decided_by, client_id, loan_id, metadata, created_at, updated_at',
   payment_reports: 'id, user_id, client_id, client_name, dni, loan_id, loan_type, product_name, payment_type, amount, reported_date, receipt_url, receipt_mime, paid_amount_bs, status, notes, metadata, decided_at, decided_by, created_at, updated_at',
-  products: 'id, user_id, name, category, is_cash, installment_rates, is_active, cost_price, sale_price, profit_margin_percent, manual_sale_price, stock, created_at, updated_at',
+  products: 'id, user_id, name, category, is_cash, installment_rates, is_active, cost_price, sale_price, profit_margin_percent, manual_sale_price, stock, payment_frequency, payment_weekday, payment_days, metadata, created_at, updated_at',
   loans: 'id, user_id, client_id, client_name, type, product_id, product_name, principal, down_payment, financed_amount, interest_rate, total_amount, installment_count, installment_amount, frequency, start_date, notes, status, archived, archived_at, archive_reason, final_status, metadata, created_at, updated_at',
   loan_installments: 'id, loan_id, installment_number, due_date, amount, paid, paid_date, receipt_ref',
   payments: 'id, user_id, loan_id, client_id, installment_number, amount, payment_date, metadata, method, reference, notes, created_at, updated_at',
-  ecommerce_transactions: 'id, user_id, type, title, amount_bs, amount_usd, bcv_rate, bank_origin, bank_destination, reference, transaction_date, receipt_url, ocr_provider, raw_ocr, created_at, updated_at',
+  ecommerce_transactions: 'id, user_id, type, title, amount_bs, amount_usd, bcv_rate, bank_origin, bank_destination, reference, transaction_date, receipt_url, ocr_provider, raw_ocr, metadata, created_at, updated_at',
   blacklist_entries: 'id, user_id, client_id, name, dni, phone, address, reason, notes, created_at, updated_at',
   receipt_patterns: 'id, user_id, bank_name, keywords, reference_format, reference_regex, notes, image_key, image_url, image_mime, is_active, version, created_by, extra, created_at, updated_at',
   exchange_rates: 'id, user_id, source, base_currency, quote_currency, rate, buy_rate, sell_rate, is_manual, fetched_at, raw, created_at, updated_at',
@@ -587,7 +593,11 @@ function mapProduct(row: AnyRecord) {
     profitMarginPercent: num(row.profit_margin_percent),
     manualSalePrice: Boolean(row.manual_sale_price),
     stock: int(row.stock),
+    paymentFrequency: normalizePaymentFrequency(row.payment_frequency),
+    paymentWeekday: normalizePaymentWeekday(row.payment_weekday),
+    paymentDays: normalizePaymentDays(row.payment_days),
     isActive: row.is_active !== false,
+    metadata: row.metadata && typeof row.metadata === 'object' ? row.metadata : {},
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -697,6 +707,7 @@ function mapEcommerce(row: AnyRecord) {
     receiptUrl: row.receipt_url || '',
     ocrProvider: row.ocr_provider || '',
     rawOcr: row.raw_ocr,
+    metadata: row.metadata && typeof row.metadata === 'object' ? row.metadata : {},
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -1065,6 +1076,11 @@ function clientRow(userId: string, client: AnyRecord) {
 }
 
 function productRow(userId: string, product: AnyRecord) {
+  const schedule = normalizePaymentSchedule(
+    product.paymentFrequency,
+    product.paymentWeekday,
+    product.paymentDays,
+  );
   return {
     id: toUuid(product.id),
     user_id: userId,
@@ -1080,7 +1096,11 @@ function productRow(userId: string, product: AnyRecord) {
     profit_margin_percent: num(product.profitMarginPercent),
     manual_sale_price: Boolean(product.manualSalePrice),
     stock: int(product.stock),
+    payment_frequency: schedule.paymentFrequency,
+    payment_weekday: schedule.paymentWeekday,
+    payment_days: schedule.paymentDays,
     is_active: product.isActive !== false,
+    metadata: product.metadata && typeof product.metadata === 'object' ? product.metadata : {},
   };
 }
 
@@ -1178,6 +1198,7 @@ function ecommerceRow(userId: string, item: AnyRecord) {
     receipt_url: text(item.receiptUrl),
     ocr_provider: text(item.ocrProvider),
     raw_ocr: (item.rawOcr ?? null) as Json | null,
+    metadata: item.metadata && typeof item.metadata === 'object' ? item.metadata : {},
   };
 }
 

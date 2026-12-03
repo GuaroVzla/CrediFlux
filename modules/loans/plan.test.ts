@@ -75,7 +75,8 @@ describe('computeLoanPlan', () => {
     expect(plan.interestAmount).toBe(75)
     expect(plan.totalAmount).toBe(575)
     expect(plan.remainingAmount).toBe(550)
-    expect(plan.installmentAmount).toBeCloseTo(183.33, 2)
+    expect(plan.installmentAmount).toBe(184)
+    expect(plan.installments.filter((i) => !i.paid).map((i) => i.amount)).toEqual([184, 184, 182])
     expect(plan.installments.filter((i) => !i.paid).reduce((sum, i) => sum + i.amount, 0)).toBeCloseTo(550, 2)
   })
 

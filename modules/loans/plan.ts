@@ -7,6 +7,9 @@
  * transacción; en modo legado se aplica sobre el JSON local.
  */
 
+import { computeInstallmentSalePrice } from '@/modules/products/pricing.js';
+import { clampPaymentDayToMonth, normalizePaymentSchedule } from '@/modules/products/payment-schedule';
+
 export type InterestMode = 'percent' | 'fixed';
 
 export interface LoanItemInput {
@@ -42,6 +45,9 @@ export interface LoanPlanInput {
   /** En edición la base se toma del préstamo guardado, no del catálogo actual. */
   fixedPrincipal?: number;
   fixedProductName?: string;
+  /** Calendario de cobro del producto (opcional). Si se define, las fechas de cuota lo respetan. */
+  paymentWeekday?: number | null;
+  paymentDays?: Array<number | string> | null;
 }
 
 export interface StockDelta {
@@ -95,6 +101,55 @@ function addPeriods(start: string, periods: number, frequency: string): string {
   else if (frequency === 'quincenal') date.setUTCDate(date.getUTCDate() + periods * 14);
   else date.setUTCMonth(date.getUTCMonth() + periods);
   return date.toISOString().slice(0, 10);
+}
+
+function isoWeekdayToJs(weekdayIso: number): number {
+  return weekdayIso % 7; // ISO 1=Mon..7=Sun -> JS 1=Mon..0=Sun
+}
+
+function dueDateForInstallment(
+  start: string,
+  installmentNumber: number,
+  frequency: string,
+  paymentWeekday?: number | null,
+  paymentDays?: Array<number | string> | null
+): string {
+  const schedule = normalizePaymentSchedule(frequency, paymentWeekday, paymentDays);
+  const base = new Date(`${start}T00:00:00Z`);
+
+  // Semanal: respetar día de semana configurado.
+  if (schedule.paymentFrequency === 'semanal' && schedule.paymentWeekday) {
+    const targetJs = isoWeekdayToJs(schedule.paymentWeekday);
+    const first = new Date(base);
+    first.setUTCDate(first.getUTCDate() + 1);
+    while (first.getUTCDay() !== targetJs) first.setUTCDate(first.getUTCDate() + 1);
+    first.setUTCDate(first.getUTCDate() + (installmentNumber - 1) * 7);
+    return first.toISOString().slice(0, 10);
+  }
+
+  // Quincenal/mensual: respetar día(s) del mes configurados.
+  if ((schedule.paymentFrequency === 'quincenal' || schedule.paymentFrequency === 'mensual')
+    && schedule.paymentDays.length > 0) {
+    const days = [...schedule.paymentDays].sort((a, b) => a - b);
+    let year = base.getUTCFullYear();
+    let month = base.getUTCMonth() + 1; // 1-12
+    let found = 0;
+    // Recorrer meses hasta encontrar la cuota solicitada.
+    for (let guard = 0; guard < 240 && found < installmentNumber; guard++) {
+      for (const day of days) {
+        const clamped = clampPaymentDayToMonth(day, year, month);
+        const candidate = new Date(Date.UTC(year, month - 1, clamped));
+        if (candidate.getTime() > base.getTime()) {
+          found++;
+          if (found === installmentNumber) return candidate.toISOString().slice(0, 10);
+        }
+      }
+      month++;
+      if (month > 12) { month = 1; year++; }
+    }
+  }
+
+  return addPeriods(start, installmentNumber, frequency);
 }
 
 /** Productos del préstamo. Los préstamos antiguos sólo tenían productId. */
@@ -245,7 +300,9 @@ export function computeLoanPlan(input: LoanPlanInput): LoanPlanResult {
   const interestAmount = round2(
     isCash
       ? (interestMode === 'fixed' ? fixedInterest : cashPeriodInterest * count)
-      : (interestMode === 'fixed' ? fixedInterest : principal * (rate / 100)),
+      : (interestMode === 'fixed'
+        ? fixedInterest
+        : Math.max(0, computeInstallmentSalePrice(principal, rate) - principal)),
   );
   const equivalentRate = principal > 0 ? round2((interestAmount / principal) * 100) : 0;
   const totalAmount = round2(Math.max(0, principal + interestAmount - downPayment));
@@ -270,28 +327,38 @@ export function computeLoanPlan(input: LoanPlanInput): LoanPlanResult {
     receiptRef: inst.receiptRef || null,
   }));
 
-  const basePerInstallment = unpaidCount > 0
-    ? (isCash ? round2(interestAmount / count) : remainingAmount / unpaidCount)
-    : 0;
+  // Cuotas en números enteros: se redondea hacia arriba la cuota regular
+  // y la última absorbe el restante para conservar el total exacto.
+  let basePerInstallment = 0;
+  if (unpaidCount > 0) {
+    const rawBase = remainingAmount / unpaidCount;
+    basePerInstallment = Math.ceil(rawBase - 1e-9);
+    // Garantiza que la última cuota no quede negativa.
+    if (basePerInstallment * (unpaidCount - 1) > remainingAmount + 1e-9) {
+      basePerInstallment = Math.floor(rawBase);
+    }
+  }
 
   let assigned = 0;
   for (let index = 1; index <= unpaidCount; index++) {
     const number = lastPaidNumber + index;
     const isLast = index === unpaidCount;
-    const amount = isCash
-      // Cada cuota de interés equivale al interés del período. La última
-      // absorbe el ajuste de centavos del total pactado.
-      ? (isLast
-        ? round2(Math.max(0, remainingAmount - assigned))
-        : round2(basePerInstallment))
-      : (isLast ? round2(remainingAmount - assigned) : round2(basePerInstallment));
+    const amount = isLast
+      ? round2(Math.max(0, remainingAmount - assigned))
+      : round2(basePerInstallment);
     if (amount <= 0 && !isCash) {
       throw new Error('El monto por cuota es mayor al saldo pendiente');
     }
     assigned = round2(assigned + amount);
     installments.push({
       number,
-      dueDate: addPeriods(dateOnly(input.startDate), number, frequency),
+      dueDate: dueDateForInstallment(
+        dateOnly(input.startDate),
+        number,
+        frequency,
+        input.paymentWeekday,
+        input.paymentDays
+      ),
       amount,
       paid: false,
       paidDate: null,

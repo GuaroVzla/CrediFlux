@@ -20,17 +20,16 @@ export function normalizeDniKey(value) {
  * @returns {{id?: string|number, name?: string, dni?: string}|null} cliente de la lista, o null si no hay coincidencia
  */
 export function resolveApprovedClient(approvedClient, clients, fallbackDni = '') {
-  if (!approvedClient) return null;
   const list = Array.isArray(clients) ? clients : [];
 
-  if (approvedClient.id != null) {
+  if (approvedClient?.id != null) {
     const byId = list.find(
       (client) => client && String(client.id) === String(approvedClient.id)
     );
     if (byId) return byId;
   }
 
-  const dniKey = normalizeDniKey(approvedClient.dni || fallbackDni);
+  const dniKey = normalizeDniKey(approvedClient?.dni || fallbackDni);
   if (!dniKey) return null;
 
   return list.find((client) => client && normalizeDniKey(client.dni) === dniKey) || null;

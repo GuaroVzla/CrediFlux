@@ -233,6 +233,62 @@ describe('POST /api/loans — financiamiento de dinero', () => {
     expect(db.products[0].stock).toBe(2)
     expect(mocks.saveStateForRequest).toHaveBeenCalled()
   })
+
+  it('guarda el calendario de cobro configurado en los metadatos del financiamiento', async () => {
+    const db = makeDb()
+    mocks.getStateForRequest.mockResolvedValue(db)
+    mocks.checkWritePermission.mockReturnValue({ allowed: true, user })
+    mocks.getRequestUser.mockReturnValue(user)
+    mocks.saveStateForRequest.mockResolvedValue(true)
+
+    const res: any = await POST(postRequest({
+      clientId: 'cli_1',
+      type: 'producto',
+      productId: 'p1',
+      items: [{ productId: 'p1', quantity: 1 }],
+      principal: 500,
+      downPayment: 0,
+      interestRate: 10,
+      installmentCount: 4,
+      frequency: 'semanal',
+      startDate: '2026-01-05',
+      paymentWeekday: 1,
+      paymentDays: [],
+    }))
+    const body = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(body.loan.metadata).toMatchObject({
+      paymentWeekday: 1,
+      paymentDays: [],
+    })
+  })
+
+  it('rechaza un calendario de cobro inválido', async () => {
+    const db = makeDb()
+    mocks.getStateForRequest.mockResolvedValue(db)
+    mocks.checkWritePermission.mockReturnValue({ allowed: true, user })
+    mocks.getRequestUser.mockReturnValue(user)
+
+    const res: any = await POST(postRequest({
+      clientId: 'cli_1',
+      type: 'producto',
+      productId: 'p1',
+      items: [{ productId: 'p1', quantity: 1 }],
+      principal: 500,
+      downPayment: 0,
+      interestRate: 10,
+      installmentCount: 4,
+      frequency: 'quincenal',
+      startDate: '2026-01-05',
+      paymentWeekday: null,
+      paymentDays: [5, 5],
+    }))
+
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toMatch(/diferentes/i)
+    expect(mocks.saveStateForRequest).not.toHaveBeenCalled()
+  })
 })
 
 describe('PATCH /api/loans', () => {
@@ -259,7 +315,7 @@ describe('PATCH /api/loans', () => {
     expect(body.success).toBe(true)
     expect(body.paidAmount).toBe(137.5)
     expect(body.remainingAmount).toBeCloseTo(600 - 137.5, 2)
-    expect(body.installmentAmount).toBeCloseTo((600 - 137.5) / 4, 2)
+    expect(body.installmentAmount).toBe(116)
     expect(db.payments).toHaveLength(1)
     const call = mocks.applyLoanEdit.mock.calls[0][0]
     expect(call.frequency).toBe('semanal')

@@ -49,7 +49,7 @@ describe('LeadForm', () => {
     expect(screen.getByLabelText(/Dirección/)).toBeInTheDocument()
     expect(screen.getByRole('option', { name: '4 cuotas' })).toBeInTheDocument()
     expect(screen.getAllByText('$1,100.00').length).toBeGreaterThan(0)
-    expect(screen.getByText('$550.00')).toBeInTheDocument()
+    expect(screen.getAllByText('$550.00').length).toBeGreaterThan(0)
   })
 
   it('calcula el resumen con interés y abono inicial', () => {
@@ -60,7 +60,7 @@ describe('LeadForm', () => {
 
     // Precio de venta = $1,200.00; abono = -$200.00; total = $1,000.00; cuota = $250.00
     expect(screen.getByText('$1,200.00')).toBeInTheDocument()
-    expect(screen.getByText('$250.00')).toBeInTheDocument()
+    expect(screen.getAllByText('$250.00').length).toBeGreaterThan(0)
     expect(screen.getByText('-$200.00')).toBeInTheDocument()
   })
 

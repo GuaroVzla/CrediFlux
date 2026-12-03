@@ -92,10 +92,10 @@ describe('computeDashboardMetrics', () => {
 
     expect(m.activeLoansKpi.map(l => l.id)).toEqual(['l1', 'l2', 'l3'])
     expect(m.carteraActivaUsd).toBe(3100)
-    expect(m.desembolsosPrestamosUsd).toBe(3000)
+    expect(m.desembolsosPrestamosUsd).toBe(3600)
     expect(m.recuperacionesCapitalUsd).toBe(100)
-    expect(m.operatingCapital.available).toBe(7010)
-    expect(m.operatingCapital.capitalInLoans).toBe(2900)
+    expect(m.operatingCapital.available).toBe(6410)
+    expect(m.operatingCapital.capitalInLoans).toBe(3500)
   })
 
   it('expone meses, capital reciente y nombre de mes', () => {
@@ -117,5 +117,49 @@ describe('computeDashboardMetrics', () => {
     expect(m.totalGananciasUsd).toBe(0)
     expect(m.carteraActivaUsd).toBe(0)
     expect(m.operatingCapital.available).toBe(0)
+  })
+
+  it('producto financiado: capital comprometido no se libera al financiar y se reintegra con pagos', () => {
+    const loans = [
+      {
+        id: 'lp1',
+        type: 'producto',
+        principal: 200,
+        downPayment: 0,
+        financedAmount: 200,
+        totalAmount: 300,
+        createdAt: '2026-12-01',
+        stats: { projectedProfit: 100, pendingAmount: 300 },
+      },
+    ]
+    const products: any[] = [] // stock ya descontado al financiar
+    const base = {
+      now: NOW,
+      netCapital: 1000,
+      dashPeriodMode: 'month',
+      dashMonth: '2026-12',
+      loans,
+      products,
+      payments: [] as any[],
+      ecommerceTransactions: [],
+      capitalMovements: [],
+    }
+
+    const beforePayments = computeDashboardMetrics(base)
+    expect(beforePayments.operatingCapital.available).toBe(800)
+    expect(beforePayments.operatingCapital.capitalInLoans).toBe(200)
+
+    const afterFour = computeDashboardMetrics({
+      ...base,
+      payments: [
+        { id: 'pp1', loanId: 'lp1', amount: 50, date: '2026-12-05' },
+        { id: 'pp2', loanId: 'lp1', amount: 50, date: '2026-12-10' },
+        { id: 'pp3', loanId: 'lp1', amount: 50, date: '2026-12-15' },
+        { id: 'pp4', loanId: 'lp1', amount: 50, date: '2026-12-20' },
+      ],
+    })
+    expect(afterFour.recuperacionesCapitalUsd).toBe(200)
+    expect(afterFour.operatingCapital.capitalInLoans).toBe(0)
+    expect(afterFour.operatingCapital.available).toBe(1000)
   })
 })

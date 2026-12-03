@@ -26,6 +26,7 @@ describe('client-preselection — cliente a preseleccionar tras aprobar una soli
 
   it('acepta la cédula de la solicitud como respaldo', () => {
     expect(resolveApprovedClient({ id: 'cli_nuevo' }, clients, ' V-12.345.678 ')?.id).toBe('uuid-real')
+    expect(resolveApprovedClient(null, clients, ' V-12.345.678 ')?.id).toBe('uuid-real')
   })
 
   it('no inventa coincidencias cuando el cliente aún no está en la lista', () => {

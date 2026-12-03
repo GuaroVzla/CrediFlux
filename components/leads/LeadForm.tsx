@@ -96,6 +96,15 @@ export default function LeadForm({ products, refToken = '' }: Props) {
   const rawDown = Number(form.downPayment);
   const down = Number.isFinite(rawDown) && rawDown > 0 ? Math.min(rawDown, principal) : 0;
   const total = round2(principal + interestAmount - down);
+  const installmentAmounts = (() => {
+    if (count <= 0) return [round2(total)];
+    const rawBase = total / count;
+    let base = Math.ceil(rawBase - 1e-9);
+    if (base * (count - 1) > total + 1e-9) base = Math.floor(rawBase);
+    return Array.from({ length: count }, (_, i) =>
+      i === count - 1 ? round2(Math.max(0, total - base * (count - 1))) : round2(base)
+    );
+  })();
 
   const patch = (key: keyof typeof form, value: string) => {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -305,7 +314,32 @@ export default function LeadForm({ products, refToken = '' }: Props) {
             ) : (
               <>
                 <div className="flex items-baseline justify-between gap-4"><dt className="text-slate-400">Monto del producto</dt><dd className="text-right font-semibold tabular-nums text-slate-100">{fmtUsd(principal + interestAmount)}</dd></div>
-                <div className="flex items-baseline justify-between gap-4"><dt className="text-slate-400">Monto a pagar por cuota</dt><dd className="text-right font-semibold tabular-nums text-amber-300">{fmtUsd(count > 0 ? total / count : total)}</dd></div>
+                <div>
+                  <dt className="sr-only">Montos por cuota</dt>
+                  <dd>
+                    <details className="group rounded-xl border border-slate-700/60 bg-slate-900/30">
+                      <summary className="flex cursor-pointer list-none items-center justify-between gap-4 px-3 py-2.5 text-slate-300 [&::-webkit-details-marker]:hidden">
+                        <span className="text-xs text-slate-400 sm:text-sm">Montos por cuota</span>
+                        <span className="flex items-center gap-2">
+                          <span className="text-xs font-semibold tabular-nums text-amber-300 sm:text-sm">
+                            {installmentAmounts.length > 1 && installmentAmounts[0] === installmentAmounts[installmentAmounts.length - 2]
+                              ? `${fmtUsd(installmentAmounts[0])} / cuota`
+                              : `${fmtUsd(installmentAmounts[0])}…${fmtUsd(installmentAmounts[installmentAmounts.length - 1])}`}
+                          </span>
+                          <span aria-hidden="true" className="text-xs text-slate-500 transition-transform group-open:rotate-180">▼</span>
+                        </span>
+                      </summary>
+                      <div className="space-y-1 border-t border-slate-700/60 px-3 py-2.5">
+                        {installmentAmounts.map((amount, index) => (
+                          <div key={index} className="flex items-center justify-between gap-4 rounded-md bg-slate-900/40 px-2.5 py-1.5 text-xs sm:text-sm">
+                            <span className="text-slate-400">Cuota {index + 1}</span>
+                            <span className="font-semibold tabular-nums text-amber-300">{fmtUsd(amount)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  </dd>
+                </div>
               </>
             )}
             {down > 0 && <div className="flex items-baseline justify-between gap-4"><dt className="text-slate-400">Abono inicial</dt><dd className="text-right font-semibold tabular-nums text-slate-100">-{fmtUsd(down)}</dd></div>}

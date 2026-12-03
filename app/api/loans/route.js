@@ -4,6 +4,10 @@ import {
   getStateForRequest, getPartialStateForRequest, saveStateForRequest, buildLoansBody, normalizeDashboardState,
   computeLoanPlan, getLoanItems, applyLoanEdit,
 } from '@/modules/loans/service';
+import {
+  normalizePaymentSchedule,
+  validatePaymentSchedule,
+} from '@/modules/products/payment-schedule';
 
 function today() {
   return new Date().toISOString().split('T')[0];
@@ -28,6 +32,9 @@ function readLoanPayload(body) {
     frequency: body.frequency ?? 'quincenal',
     startDate: body.startDate || today(),
     notes: body.notes ?? '',
+    paymentWeekday: body.paymentWeekday,
+    paymentDays: body.paymentDays,
+    scheduleProvided: body.paymentWeekday !== undefined || body.paymentDays !== undefined,
   };
 }
 
@@ -109,6 +116,16 @@ export async function POST(request) {
 
     const body = await request.json();
     const cfg = readLoanPayload(body);
+
+    let paymentSchedule = { paymentWeekday: null, paymentDays: [] };
+    if (cfg.scheduleProvided) {
+      const scheduleError = validatePaymentSchedule(cfg.frequency, cfg.paymentWeekday, cfg.paymentDays);
+      if (scheduleError) {
+        return NextResponse.json({ success: false, error: scheduleError }, { status: 400 });
+      }
+      paymentSchedule = normalizePaymentSchedule(cfg.frequency, cfg.paymentWeekday, cfg.paymentDays);
+    }
+
     const client = db.clients.find(c => c.id === cfg.clientId);
     if (!client) {
       return NextResponse.json({ success: false, error: 'Cliente no encontrado' }, { status: 404 });
@@ -171,6 +188,8 @@ export async function POST(request) {
         items: plan.items,
         interestMode: plan.interestMode,
         interestAmount: plan.interestAmount,
+        paymentWeekday: paymentSchedule.paymentWeekday,
+        paymentDays: paymentSchedule.paymentDays,
       },
       createdAt: new Date().toISOString(),
     };
@@ -260,7 +279,21 @@ export async function PATCH(request) {
       frequency: body.frequency ?? loan.frequency,
       startDate: body.startDate ?? loan.startDate,
       notes: loan.notes,
+      paymentWeekday: body.paymentWeekday !== undefined ? body.paymentWeekday : (loan.paymentWeekday ?? loan.metadata?.paymentWeekday),
+      paymentDays: body.paymentDays !== undefined ? body.paymentDays : (loan.paymentDays ?? loan.metadata?.paymentDays),
     });
+
+    const scheduleProvided = body.paymentWeekday !== undefined || body.paymentDays !== undefined;
+    const hasScheduleValues = cfg.paymentWeekday != null || (Array.isArray(cfg.paymentDays) && cfg.paymentDays.length > 0);
+    if (scheduleProvided || hasScheduleValues) {
+      const scheduleError = validatePaymentSchedule(cfg.frequency, cfg.paymentWeekday, cfg.paymentDays);
+      if (scheduleError) {
+        return NextResponse.json({ success: false, error: scheduleError }, { status: 400 });
+      }
+    }
+    const paymentSchedule = normalizePaymentSchedule(cfg.frequency, cfg.paymentWeekday, cfg.paymentDays);
+    cfg.paymentWeekday = paymentSchedule.paymentWeekday;
+    cfg.paymentDays = paymentSchedule.paymentDays;
 
     const paidAmount = (db.payments || [])
       .filter(p => String(p?.loanId || p?.loan_id) === String(loan.id))
@@ -280,6 +313,12 @@ export async function PATCH(request) {
     } catch (error) {
       return planErrorResponse(error);
     }
+
+    loan.metadata = {
+      ...(loan.metadata && typeof loan.metadata === 'object' ? loan.metadata : {}),
+      paymentWeekday: paymentSchedule.paymentWeekday,
+      paymentDays: paymentSchedule.paymentDays,
+    };
 
     try {
       await applyLoanEdit({ request, db, loan, plan, frequency: cfg.frequency });

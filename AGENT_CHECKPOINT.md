@@ -3,27 +3,57 @@
 > Reglas completas: `AGENTS.md` → "Checkpoint de ejecución". Archivo conciso; sin logs.
 
 ## Estado actual
-- **ID / tarea:** `CREDIFLUX-PERF-ROUND2` (lecturas dirigidas, caché de URLs firmadas, memoización del dashboard) + pendientes: migración remota e historial server-side
-- **Actualizado:** 2026-12-01T00:30:00-04:00 · **Modelo/agente:** DeepSeek V4.1 Flash Free (opencode)
-- **Estado general:** `completado`
+- **ID / tarea:** `CREDIFLUX-PRODUCT-PAYMENT-DATE` (campo Fecha de pago dinámico en Registro de Productos)
+- **Actualizado:** 2026-12-02T19:15:00-04:00 · **Modelo/agente:** GPT-5.4 mini (opencode)
+- **Estado general:** `completado` (sync repo/GitHub/Supabase/Vercel solicitado)
 
 ## Plan (pasos atómicos)
 | # | Paso | Estado | Artefacto / resultado |
 |---|------|--------|-----------------------|
-| 1 | Lectura acotada de reportes de pago (sondeo 20 s) | completado | `supabase-store.getPaymentReportsForRequest` + `app/api/payment-reports/route.js` |
-| 2 | Evitar re-render si el sondeo no cambia | completado | `modules/payments/reports-diff.ts` + `app/page.jsx` |
-| 3 | Índice de polling | completado | `supabase/migrations/20261201000100_payment_reports_polling_index.sql` aplicado al remoto (`npx supabase db push --remote --yes`) |
-| 4 | Carga diferida de modales de préstamo | completado | `next/dynamic` en `app/page.jsx` |
-| 5 | 2.2 Lecturas dirigidas por módulo | completado | `getScopedState(auth, only?)` + `getPartialStateForRequest` en `server/persistence/supabase-store.ts`; GET parciales en endpoints de módulo |
-| 6 | 3.1 Caché de URLs firmadas | completado | `server/services/signed-url-cache.ts` + integración en `server/services/uploads.js` |
-| 7 | 4.1 Memoización del dashboard | completado | `modules/dashboard/metrics.ts` (`computeDashboardMetrics`) + `useMemo` en `app/page.jsx` |
-| 8 | Historial de pagos server-side (paginación/ventana/búsqueda) | completado | `GET /api/payments` con `page`, `pageSize`, `search`, `from/to`, `months`; UI en modal historial con selector de ventana y totales del subconjunto |
-| 9 | Pruebas y verificación | completado | 50 archivos / 348 tests; `tsc --noEmit`, `next build`, 3 E2E Playwright OK |
+| 1 | Módulo compartido de calendario de pago + tests | completado | `modules/products/payment-schedule.ts` + `.test.ts` |
+| 2 | Migración y `schema.sql` (3 columnas) | completado | `supabase/migrations/20261202000100_product_payment_schedule.sql` aplicada al remoto; `supabase/schema.sql`; `shared/types/database.ts` |
+| 3 | Mapeo de persistencia | completado | `server/persistence/supabase-store.ts` (`SCOPED_COLUMNS`, `mapProduct`, `productRow`) |
+| 4 | API productos: validar/persistir programación | completado | `app/api/products-api/route.js` + 6 tests en `route.test.ts` |
+| 5 | UI en modal Registro de Productos | completado | `app/page.jsx` (estado, reset, select dinámico, validación, payload) |
+| 6 | Pruebas y verificación | completado | 51 archivos / 364 tests; `tsc --noEmit`; `next build` |
+| 7 | Columna "Fecha de pago" en la tabla de productos y ajuste de anchos | completado | `app/page.jsx`: 8 columnas al 100%, `productPaymentScheduleSummary`, `colSpan={8}` |
+| 8 | Tabla sin scroll horizontal (siempre visible) | completado | `app/page.jsx`: se quitó `min-w`, anchos 4/23/9/19/14/9/11/11, celdas y acciones responsivas; build OK |
+| 9 | Quitar "Notas / condiciones" de Nuevo financiamiento | completado | `components/loans/LoanCreateModal.tsx`: campo eliminado, grid pasa a 2 columnas ("Base e inicial"); tests y build OK |
+| 10 | Calendario de pago dinámico en Nuevo financiamiento | completado | `LoanCreateModal.tsx`: día(s) según frecuencia + herencia del producto; `app/page.jsx` valida y envía; `app/api/loans/route.js` valida y guarda en `metadata`; 51 archivos / 368 tests y build OK |
+| 11 | Quitar campo "Inicio" del Calendario en Nuevo financiamiento | completado | `components/loans/LoanCreateModal.tsx`: eliminado input `create-start-date`; frecuencia a ancho completo; `startDate` sigue enviándose con valor por defecto; build OK |
+| 12 | Quitar columna "Cuotas - Montos" de la tabla de productos del financiamiento | completado | `LoanCreateModal.tsx`: tabla queda en Producto + Stock; test actualizado; build OK |
+| 13 | Autocompletar calendario con la fecha de pago del producto preseleccionado | completado | `LoanCreateModal.tsx`: `useEffect` sobre `selectedProductId` aplica frecuencia/días del producto al abrir (incluye solicitudes aprobadas); test agregado; build OK |
+| 14 | Rediseño compacto de Nuevo financiamiento | completado | `LoanCreateModal.tsx`: 3 pasos numerados, catálogo sin caja anidada, resumen lateral sticky, ancho `max-w-4xl`, textos auxiliares reducidos; `app/page.test.ts` ajustado; 51 archivos / 369 tests y build OK |
+| 15 | Cuotas con interés en DINERO dentro de Nuevo financiamiento | completado | `LoanCreateModal.tsx`: selector de cuotas visible también en efectivo (regresión del rediseño); `app/page.jsx`: guarda tasas de efectivo aunque `finalPrice` sea 0 (`finalPrice > 0 || productFormIsCash`); test agregado; 369 tests y build OK |
+| 16 | Quitar aviso de efectivo en Nuevo financiamiento | completado | `LoanCreateModal.tsx`: eliminado el mensaje "Dinero en efectivo: sin inventario..."; el selector de cuotas se mantiene visible; tsc y build OK |
+| 17 | Evitar monto base heredado al cambiar de producto | completado | `LoanCreateModal.tsx`: al cambiar a efectivo se limpia `principal` (`switchingProduct`); físico→físico ya recalcula; tests del modal + stateful agregados; 52 archivos / 371 tests y build OK |
+| 18 | Quitar encabezado "Interés" en Condiciones de pago | completado | `LoanCreateModal.tsx`: eliminado label e icono Coins; se conservan Modalidad y Tasa; build OK |
+| 19 | Quitar Modalidad, Tasa y desbloqueo de tasa en Nuevo financiamiento | completado | `LoanCreateModal.tsx`: bloque de interés eliminado (la tasa se hereda del producto/cuotas); Condiciones queda solo con Calendario; `rateLocked` eliminado; test actualizado; 371 tests y build OK |
+| 20 | Ajustar Resumen financiero | completado | `LoanCreateModal.tsx`: eliminado "Monto a financiar"; "N cuota(s) pactadas" ahora muestra el monto por cuota (`perInstallment`) al lado; test actualizado; 371 tests y build OK |
+| 21 | Compactación visual y tipográfica de Nuevo financiamiento | completado | `LoanCreateModal.tsx`: controles estandarizados a `h-8`/`text-[12px]`, labels `10px`, secciones `rounded-lg px-2.5 py-2`, gaps reducidos (`1.5`/`2`), tabla y resumen más densos, footer/buttons `h-8`; sin cambios de lógica; 371 tests y build OK |
+| 22 | Mover Cantidad y Cuotas configuradas bajo Monto base | completado | `LoanCreateModal.tsx`: campos reubicados en sección "Cálculos y montos", debajo del grid monto base/enganche; se muestran solo con producto seleccionado; tsc + tests relacionados OK |
+| 23 | Ajuste de legibilidad tipográfica en Nuevo financiamiento | completado | `LoanCreateModal.tsx`: labels 11px, controles h-9/13px, títulos 11px, tabla 11px/10px header, ayudas 11px, resumen y botones más legibles; sin cambios funcionales; tsc + tests relacionados OK |
+| 24 | Acciones de solicitudes en Cobros Vencidos y Solicitudes | completado | `app/page.jsx`: botones Rechazar/Editar/Aprobar en solicitudes pendientes; Editar abre LoanCreateModal precargado (`editingLeadId`) y guarda vía `PATCH /api/lead-requests action:update`; Aprobar ahora crea financiamiento directo (PATCH approve + POST /api/loans). `LoanCreateModal.tsx`: props `title/submitLabel`. `api/lead-requests/route.js`: soporta update pendiente. Tests actualizados; 52 archivos/372 tests y build OK |
+| 25 | Redondeo de totales en financiamientos de producto (%) | completado | `modules/loans/plan.ts`: interés producto+porcentaje usa `computeInstallmentSalePrice` (redondeo a $5) para totales completos. Préstamo Oswaldo Serrano/Samsung A17 ajustado en BD: total $260.00, interés $60.32, 6 cuotas (43.33x5 + 43.35), saldo $260.00; 372 tests OK |
+| 26 | Cuotas en números enteros con ajuste en última cuota | completado | `modules/loans/plan.ts`: cuota regular = `ceil(remaining/unpaid)`, última = restante exacto; aplica a producto y dinero. Tests actualizados. Préstamo Oswaldo Serrano ajustado en BD: $44,$44,$44,$44,$44,$40; 372 tests OK |
+| 27 | Desglose de montos por cuota en Solicitud de financiamiento | completado | `components/leads/LeadForm.tsx`: "Resumen de tu solicitud" muestra montos por cuota en lista desplegable (`<details>`), colapsada por defecto, con preview y detalle por cuota (entero, última ajustada). `modules/leads/lead-request.ts`: `installmentAmount` usa misma regla. Tests y tsc OK |
+| 28 | Fix preselección de cliente al editar solicitud | completado | `shared/lib/client-preselection.js`: `resolveApprovedClient` ahora resuelve por DNI aunque `approvedClient` sea null (caso Editar solicitud). Test agregado en `client-preselection.test.ts`; page/preselection tests OK |
+| 29 | Editar solicitud + Generar Contrato resuelve la solicitud | completado | `app/page.jsx`: al enviar desde modo `editingLeadId` ya no hace PATCH update-only; hace POST `/api/loans` con `leadId`, el backend marca lead aprobada y la quita de pendientes tras refresh. Botón submit: "Generar Contrato". Tests page/lead-requests OK |
+| 30 | Fechas de cuotas respetan calendario de pago del producto | completado | `modules/loans/plan.ts`: `dueDateForInstallment` usa `paymentWeekday` (semanal) y `paymentDays` (quincenal/mensual, con clamp de día de mes); fallback a `addPeriods` si no hay calendario. `LoanPlanInput` acepta schedule. `app/api/loans/route.js` PATCH valida/normaliza/persiste schedule en metadata. Préstamo Oswaldo Serrano (833fc3ce) ajustado a fechas 15/30/15/30/15/28. 52 archivos/372 tests OK |
+| 31 | Capital operativo: productos financiados no liberan capital al financiar; se reintegra por cobros | completado | `modules/payments/profit.ts`: `paymentRecoveredCapitalUsd` soporta producto (capital-first) y `paymentRealizedProfitUsd` calcula ganancia como excedente tras capital; dinero histórico conserva prorrateo. `modules/dashboard/metrics.ts`: desembolsos/recuperaciones incluyen producto+dinero con cap por préstamo; ganancia período consistente. `app/page.jsx`: statsNetProfit usa tracking capital por préstamo. Tests actualizados + caso ejemplo $1000/$200/4x$50. 52 archivos/373 tests OK |
+| 32 | Editar producto: restaurar costo original y switch USDT | completado | `app/page.jsx`: al editar carga `metadata.purchase` (USDT) para restaurar toggle y costo original; al guardar persiste `metadata.purchase` o lo limpia. `app/api/products-api/route.js` acepta/mergea `metadata`. `server/persistence/supabase-store.ts` selecciona/mapea/persiste `products.metadata`. Nota: productos antiguos sin metadata.purchase no pueden recuperar el monto USDT original. tsc + products-api tests OK |
+| 33 | E-commerce: Movimientos físicos e Historial Fisicos | completado | `app/page.jsx`: botón "Movimientos físicos" bajo KPIs de cálculos (modal con Compras fisicos/Ventas fisicas, monto USD + moneda USDT/Dólar físico/Zelle/Zinli, validación >0). Botón "Historial Fisicos" junto a "Todos los tipos"; modal con tabla de físicos emparejando compra+venta por fila cronológica y estado Par completo/Pendiente. Físicos excluidos del Registro Cronológico principal. `ecommerce-handler/route.ts`: POST soporta `physical=true`, persiste tx con `metadata.channel='physical'`. `supabase-store.ts`: ecommerce metadata mapeado/persistido. tsc + ecommerce-handler tests OK |
+| 34 | KPI Cambios y aislamiento de Ganancia Neta en E-commerce | completado | `app/page.jsx`: cálculos de módulo separan físicos/no físicos; Ganancia Neta usa solo transacciones no físicas. Nuevo KPI "Cambios" (USD) = suma algebraica de movimientos físicos del período (venta +USD, compra -USD). Grid KPI ajustado a 4 columnas en xl. tsc OK |
+| 35 | Historial Cambios: eliminar fila | completado | `app/page.jsx`: agregado botón eliminar por fila en Historial Cambios; elimina registros físicos de compra/venta de la fila vía DELETE `/api/ecommerce`, luego refresca datos para recalcular KPIs. tsc OK |
+| 36 | Historial Cambios: filtros día/mes/año | completado | `app/page.jsx`: estado `physicalHistoryPeriod/Date` y controles de filtro en modal Historial Cambios; filtra movimientos físicos por período antes de emparejar filas. tsc OK |
+| 37 | Dashboard: CAMBIOS excluidos de egresos/ingresos/ganancias netas, incluidos en Rendimiento | completado | `modules/dashboard/metrics.ts`: filtra ecom físicos aparte; egresos/ingresos/gananciaEcom usan solo ecom no físico; expone `cambiosEcomUsd/Bs` y `rendimientoUsd/Bs` (totalGanancias + cambios); ROI usa rendimiento. `app/page.jsx`: Rendimiento/Ganancias muestra `rendimientoUsd`. tsc + metrics tests OK |
 
 ## Decisiones clave y contexto
-- `GET /api/payments` sin params mantiene contrato histórico; con params pagina/filtra y devuelve `summary` + `pagination`.
-- Historial en el modal usa datos server-side (ventana por meses o todo). La carga inicial del dashboard sigue trayendo `payments` completo para KPIs/otros módulos.
-- Migración del índice de polling (`20261201000100`) aplicada al proyecto remoto vinculado (`vcsfrmmntmljeikidbkh`) vía Supabase CLI.
+- Frecuencia opcional (backward-compatible); si se elige, los días son obligatorios. Frecuencia vacía limpia la programación.
+- `paymentWeekday` ISO 1–7 (Lunes=1 … Domingo=7); `paymentDays` entero(s) 1–31, 2 para quincenal.
+- Al cambiar frecuencia la UI limpia weekday y días; `normalizePaymentSchedule` también descarta residuos antes de persistir.
+- Día 29–31 se guarda tal cual; `clampPaymentDayToMonth`/`resolvePaymentDate` lo ajustan al último día real del mes en tiempo de cálculo.
+- Ediciones que omiten los campos preservan la programación previa.
 
 ## Próximo paso inmediato (Next Action)
-- Ninguno. Si se desea, optimizar más el modal de historial (cargarlo bajo demanda sin depender del `payments` del bootstrap) o añadir índice/consulta para la ventana temporal en DB.
+- Ninguno. Sync 2026-12-02: tests/tsc OK, commit+push a `origin/main`, migración Supabase `20261202000100` ya aplicada en remoto; Vercel desplegará desde GitHub. Opcional: exponer programación de pago en formulario público/catálogo o autogenerar vencimientos.

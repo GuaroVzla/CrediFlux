@@ -62,21 +62,25 @@ describe('LoanCreateModal', () => {
     expect(screen.getByText('Condiciones de pago')).toBeInTheDocument()
     expect(screen.getByText('Resumen financiero')).toBeInTheDocument()
     expect(screen.getAllByText('$575.00')).toHaveLength(1)
-    expect(screen.getAllByText('$500.00')).toHaveLength(2)
+    expect(screen.getAllByText('$500.00')).toHaveLength(1)
+    expect(screen.queryByText('Monto a financiar')).not.toBeInTheDocument()
     expect(screen.queryByText('Valor estimado por cuota')).not.toBeInTheDocument()
     expect(screen.getByText('Intereses (15%)')).toBeInTheDocument()
     expect(screen.getByText('$75.00')).toBeInTheDocument()
+    expect(screen.getByText('4 cuota(s) pactadas')).toBeInTheDocument()
+    expect(screen.getByText('$143.75 / cuota')).toBeInTheDocument()
     expect(screen.getByRole('option', { name: /Luis \(V-2\)/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Generar Contrato' })).toBeInTheDocument()
   })
 
-  it('notifica cambios de cliente, muestra Cuotas - Montos y actualiza monto base al elegir producto', () => {
+  it('notifica cambios de cliente y actualiza monto base al elegir producto', () => {
     const props = makeProps()
     render(<LoanCreateModal {...props} />)
 
-    expect(screen.getByText('Cuotas - Montos')).toBeInTheDocument()
-    expect(screen.queryByText('Precio')).not.toBeInTheDocument()
-    expect(screen.getByText('2 cuotas - $330.00')).toBeInTheDocument()
+    expect(screen.queryByText('Cuotas - Montos')).not.toBeInTheDocument()
+    expect(screen.queryByText('2 cuotas - $330.00')).not.toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Producto' })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Stock' })).toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText('Cliente *'), { target: { value: 'cli_2' } })
     expect(props.onPatch).toHaveBeenCalledWith({ clientId: 'cli_2' })
@@ -129,25 +133,35 @@ describe('LoanCreateModal', () => {
     }))
     expect(props.onItemsChange).toHaveBeenCalledWith([{ productId: 'cash', quantity: 1 }])
     expect(screen.queryByLabelText(/Cantidad \(/)).not.toBeInTheDocument()
+    // En efectivo también se debe poder elegir cuotas con su interés.
+    expect(screen.getByLabelText('Cuotas configuradas')).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: '2 cuotas (10% interés)' })).toBeInTheDocument()
   })
 
-  it('bloquea la tasa sugerida hasta desbloquearla explícitamente', () => {
-    const props = makeProps()
-    const { container, unmount } = render(<LoanCreateModal {...props} />)
+  it('limpia el monto base al cambiar de un producto físico a efectivo', () => {
+    const props = makeProps({
+      availableProducts: [
+        { id: 'p1', name: 'Laptop', stock: 5, costPrice: 500, installmentRates: { '2': 10 } },
+        { id: 'cash', name: 'Dinero en efectivo', stock: 0, costPrice: 0, isCash: true, installmentRates: { '2': 10 } },
+      ],
+      pricedItems: [{ productId: 'p1', quantity: 1, subtotal: 500, product: { name: 'Laptop' } }],
+    })
+    render(<LoanCreateModal {...props} />)
 
-    expect((container.querySelector('#create-interest-value') as HTMLInputElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('radio', { name: 'Seleccionar Dinero en efectivo' }))
+    expect(props.onPatch).toHaveBeenCalledWith(expect.objectContaining({
+      productId: 'cash',
+      principal: '',
+    }))
+  })
 
-    fireEvent.click(screen.getByLabelText('Permitir editar la tasa sugerida'))
-    expect(props.onPatch).toHaveBeenCalledWith({ interestRateUnlocked: true })
-    unmount()
+  it('oculta los controles de interés y mantiene el calendario', () => {
+    render(<LoanCreateModal {...makeProps()} />)
 
-    const unlocked = render(<LoanCreateModal {...makeProps({
-      draft: {
-        ...makeProps().draft,
-        interestRateUnlocked: true,
-      },
-    })} />)
-    expect((unlocked.container.querySelector('#create-interest-value') as HTMLInputElement).disabled).toBe(false)
+    expect(screen.queryByLabelText('Modalidad')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Tasa (%)')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Permitir editar la tasa sugerida')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Frecuencia')).toBeInTheDocument()
   })
 
   it('cierra, envía y deshabilita acciones durante el guardado', () => {
@@ -165,5 +179,75 @@ describe('LoanCreateModal', () => {
     render(<LoanCreateModal {...makeProps({ saving: true })} />)
     expect(screen.getByRole('button', { name: 'Cancelar' })).toBeDisabled()
     expect(screen.getByRole('button', { name: /Guardando/ })).toBeDisabled()
+  })
+
+  it('muestra los días de cobro según la frecuencia y limpia al cambiarla', () => {
+    const props = makeProps({
+      draft: { ...makeProps().draft, frequency: 'semanal', paymentWeekday: 1, paymentDays: [] },
+    })
+    render(<LoanCreateModal {...props} />)
+
+    const weekday = screen.getByLabelText('Día de cobro semanal *') as HTMLSelectElement
+    expect(weekday.value).toBe('1')
+    expect(screen.getByRole('option', { name: 'Lunes' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Domingo' })).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Frecuencia'), { target: { value: 'mensual' } })
+    expect(props.onPatch).toHaveBeenCalledWith({
+      frequency: 'mensual',
+      paymentWeekday: null,
+      paymentDays: [],
+    })
+  })
+
+  it('hereda el calendario de pago del producto seleccionado', () => {
+    const props = makeProps({
+      availableProducts: [
+        {
+          id: 'p1',
+          name: 'Laptop',
+          stock: 5,
+          costPrice: 500,
+          installmentRates: { '2': 10 },
+          paymentFrequency: 'quincenal',
+          paymentWeekday: null,
+          paymentDays: [5, 20],
+        },
+        { id: 'p2', name: 'Tablet', stock: 3, costPrice: 300, installmentRates: { '2': 10 } },
+      ],
+    })
+    render(<LoanCreateModal {...props} />)
+
+    fireEvent.click(screen.getAllByRole('radio')[0])
+    expect(props.onPatch).toHaveBeenCalledWith(expect.objectContaining({
+      productId: 'p1',
+      frequency: 'quincenal',
+      paymentWeekday: null,
+      paymentDays: [5, 20],
+    }))
+  })
+
+  it('aplica el calendario del producto preseleccionado al abrir el modal', () => {
+    const props = makeProps({
+      availableProducts: [
+        {
+          id: 'p1',
+          name: 'Laptop',
+          stock: 5,
+          costPrice: 500,
+          installmentRates: { '2': 10 },
+          paymentFrequency: 'semanal',
+          paymentWeekday: 3,
+          paymentDays: [],
+        },
+      ],
+    })
+    render(<LoanCreateModal {...props} />)
+
+    expect(props.onPatch).toHaveBeenCalledWith({
+      frequency: 'semanal',
+      paymentWeekday: 3,
+      paymentDays: [],
+    })
   })
 })

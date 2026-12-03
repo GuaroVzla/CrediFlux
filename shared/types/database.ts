@@ -720,6 +720,9 @@ export type Database = {
           manual_sale_price: boolean
           metadata: Json
           name: string
+          payment_days: Json
+          payment_frequency: string | null
+          payment_weekday: number | null
           profit_margin_percent: number
           sale_price: number
           sku: string | null
@@ -738,6 +741,9 @@ export type Database = {
           manual_sale_price?: boolean
           metadata?: Json
           name: string
+          payment_days?: Json
+          payment_frequency?: string | null
+          payment_weekday?: number | null
           profit_margin_percent?: number
           sale_price?: number
           sku?: string | null
@@ -756,6 +762,9 @@ export type Database = {
           manual_sale_price?: boolean
           metadata?: Json
           name?: string
+          payment_days?: Json
+          payment_frequency?: string | null
+          payment_weekday?: number | null
           profit_margin_percent?: number
           sale_price?: number
           sku?: string | null
