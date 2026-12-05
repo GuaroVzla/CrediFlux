@@ -59,4 +59,4 @@
 - Ediciones que omiten los campos preservan la programación previa.
 
 ## Próximo paso inmediato (Next Action)
-- Ninguno. Desplegar `app/page.jsx` en Vercel para ver los KPIs renombrados y el nuevo total combinado.
+- Ninguno. Sync 2026-12-04: commit `9ae97` en `origin/main`; Vercel producción `crediflux-2zqogng8q` Ready; Supabase sin migraciones pendientes y datos corregidos.
