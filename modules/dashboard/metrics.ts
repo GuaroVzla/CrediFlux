@@ -13,6 +13,7 @@ import {
 } from '@/modules/payments/profit';
 import { computeOperatingCapital } from '@/modules/capital/operating-capital';
 
+
 export const DASHBOARD_MONTHS = [
   { v: '01', l: 'Enero' }, { v: '02', l: 'Febrero' }, { v: '03', l: 'Marzo' }, { v: '04', l: 'Abril' },
   { v: '05', l: 'Mayo' }, { v: '06', l: 'Junio' }, { v: '07', l: 'Julio' }, { v: '08', l: 'Agosto' },
@@ -31,6 +32,7 @@ export interface DashboardMetricsInput {
   payments?: any[] | null;
   products?: any[] | null;
   ecommerceTransactions?: any[] | null;
+  exchangeRates?: any[] | null;
   capitalMovements?: any[] | null;
   netCapital?: number | null;
   bcvRate?: number | null;
@@ -47,6 +49,7 @@ export function computeDashboardMetrics(input: DashboardMetricsInput) {
   const payments = input.payments || [];
   const products = input.products || [];
   const ecommerceTransactions = input.ecommerceTransactions || [];
+  const exchangeRates = input.exchangeRates || [];
   const capitalMovements = input.capitalMovements || [];
   const netCapital = Number(input.netCapital) || 0;
   const bcvRate = Number(input.bcvRate) || 0;
@@ -95,9 +98,10 @@ export function computeDashboardMetrics(input: DashboardMetricsInput) {
 
   const filteredPayments = payments.filter((p: any) => inDashPeriod(p.date || p.createdAt));
   const isPhysicalEcom = (t: any) => t?.metadata?.channel === 'physical' || t?.ocrProvider === 'Fisico';
+  const isChangeEcom = (t: any) => t?.metadata?.channel === 'change';
   const filteredEcomTxsAll = ecommerceTransactions.filter((t: any) => inDashPeriod(t.date || t.createdAt));
-  const filteredEcomTxs = filteredEcomTxsAll.filter((t: any) => !isPhysicalEcom(t));
-  const filteredPhysicalEcomTxs = filteredEcomTxsAll.filter((t: any) => isPhysicalEcom(t));
+  const filteredEcomTxs = filteredEcomTxsAll.filter((t: any) => !isPhysicalEcom(t) && !isChangeEcom(t));
+  const filteredChangeEcomTxs = filteredEcomTxsAll.filter((t: any) => isChangeEcom(t));
   const filteredLoansMoney = loans.filter(
     (l: any) => l && l.type === 'dinero' && inDashPeriod(l.createdAt || l.startDate),
   );
@@ -186,10 +190,13 @@ export function computeDashboardMetrics(input: DashboardMetricsInput) {
   const gananciaEcomBs = ecomVentasBsPeriodo - egresoComprasEcomBs;
   const totalGananciasUsd = gananciaFinUsd + gananciaEcomUsd;
   const totalGananciasBs = gananciaFinBs + gananciaEcomBs;
-  const cambiosEcomUsd = filteredPhysicalEcomTxs.reduce((sum: number, t: any) => {
-    const usd = Number(t.amountUSD) || 0;
-    return sum + (t.type === 'venta' ? usd : -usd);
-  }, 0);
+  const cambiosEcomUsd = Number(filteredChangeEcomTxs.reduce((sum: number, t: any) => {
+    const stored = Number(t?.metadata?.profitUsd);
+    if (Number.isFinite(stored)) return sum + stored;
+    const amount = Number(t.amountUSD) || 0;
+    const percentage = Number(t?.metadata?.percentage) || 0;
+    return sum + (amount * percentage) / 100;
+  }, 0).toFixed(2));
   const cambiosEcomBs = toBs(cambiosEcomUsd);
   const rendimientoUsd = totalGananciasUsd + cambiosEcomUsd;
   const rendimientoBs = totalGananciasBs + cambiosEcomBs;
@@ -216,10 +223,11 @@ export function computeDashboardMetrics(input: DashboardMetricsInput) {
     .reduce((sum: number, value) => sum + Math.max(0, Number(value) || 0), 0);
   const inventarioUsd = products
     .reduce((sum: number, p: any) => sum + Math.max(0, Number(p.costPrice) || 0) * Math.max(0, Number(p.stock) || 0), 0);
-  const comprasEcomAcumuladasUsd = ecommerceTransactions
+  const ecomOperationalTxs = ecommerceTransactions.filter((t: any) => !isPhysicalEcom(t) && !isChangeEcom(t));
+  const comprasEcomAcumuladasUsd = ecomOperationalTxs
     .filter((t: any) => t?.type === 'compra')
     .reduce((sum: number, t: any) => sum + Math.max(0, Number(t.amountUSD) || 0), 0);
-  const ventasEcomAcumuladasUsd = ecommerceTransactions
+  const ventasEcomAcumuladasUsd = ecomOperationalTxs
     .filter((t: any) => t?.type === 'venta')
     .reduce((sum: number, t: any) => sum + Math.max(0, Number(t.amountUSD) || 0), 0);
   const gananciaEcomAcumuladaUsd = ventasEcomAcumuladasUsd - comprasEcomAcumuladasUsd;

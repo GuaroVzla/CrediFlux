@@ -3,9 +3,9 @@
 > Reglas completas: `AGENTS.md` → "Checkpoint de ejecución". Archivo conciso; sin logs.
 
 ## Estado actual
-- **ID / tarea:** `CREDIFLUX-ECOM-KPI-P2P-CAMBIOS` (renombre de KPIs y nuevo total combinado)
-- **Actualizado:** 2026-12-04T21:00:00-04:00 · **Modelo/agente:** DeepSeek V4.1 Flash (opencode)
-- **Estado general:** `completado`
+- **ID / tarea:** `CREDIFLUX-ECOM-P2P-WAC` (revert KPI P2P a fórmula anterior)
+- **Actualizado:** 2026-12-05T00:47:00-04:00 · **Modelo/agente:** gpt-5.4 (opencode)
+- **Estado general:** `completado` (sin commit; cambios locales reversibles)
 
 ## Plan (pasos atómicos)
 | # | Paso | Estado | Artefacto / resultado |
@@ -50,6 +50,12 @@
 | 38 | E-commerce: Banco emisor desconocido en comprobantes BDV sin nombre de banco | completado | Causa: Tesseract leyó solo `Origen: 0102****0981`; el patrón (`Venezuela`) no aparecía en el texto. `server/services/ocr.js`: `VENEZUELAN_BANK_CODES` + `detectBankByVenezuelanCode` (prioriza Origen) integrado en `matchBankWithPatterns`; 2 tests nuevos. 2 filas históricas de Supabase corregidas a `Venezuela`. ocr + ecommerce-handler tests OK (28) |
 | 39 | E-commerce: fechas de registros nocturnos adelantadas un día (UTC vs local) | completado | Causa doble: defaults con `toISOString()` (UTC; en Caracas tras 20:00 ya es mañana) y el campo `date` del formulario OCR siempre vencía a la fecha del comprobante. `shared/lib/local-date.js` (`toLocalIsoDate`/`todayLocalIso`) + test; `app/page.jsx`: defaults de OCR/manual/físicos en fecha local y `dateTouched` para enviar `date` solo si el operador lo cambia. Backfill Supabase: 9 registros corregidos (fecha impresa o día local de creación). tsc + 36 tests OK |
 | 40 | E-commerce: renombrar KPIs y crear Ganancia P2P + Cambios | completado | `app/page.jsx` (módulo Cálculos): "Ganancia Neta" → "Ganancia P2P", "Cambios" → "Ganancia Cambios"; nueva tarjeta "Ganancia P2P + Cambios" = `calcGananciasUSD + calcCambiosUSD`, grid xl a 5 columnas; textos auxiliares actualizados. tsc + app/page tests OK |
+| 41 | E-commerce: rediseño de Registro/Historial de Cambios y KPI por ganancia neta | completado | `app/page.jsx`: formulario único (origen, monto, destino, porcentaje, ganancia total readonly y neta), guardado/limpieza, Historial con tabla detallada (fecha/hora, origen, monto, destino, %, ganancia total/neta, acciones), filtros inicio/fin y eliminar con confirmación. KPI "Ganancia Cambios" suma `metadata.profitUsd` de `channel='change'`. `ecommerce-handler/route.ts`: rama `change` valida catálogos y persiste metadata; `metrics.ts` y `builders.ts` excluyen cambios del P2P. 53 archivos/380 tests + tsc + build OK |
+| 42 | Historial de Cambios: búsqueda, orden A-Z y columnas origen/destino | completado | `app/page.jsx`: columna Cuenta destino movida junto a Origen de fondos y diferenciadas con badges (emerald origen, sky destino); buscador de texto (origen, destino, fecha, monto, %, ganancia); headers ordenables con indicador A-Z/Z-A y aria-sort; padding compacto `px-3 py-2.5`; Limpiar reinicia búsqueda. tsc + 35 tests dirigidos OK |
+| 43 | Productos: eliminar control de Disponibilidad y activar automáticamente | completado | `app/page.jsx`: removido bloque "Disponibilidad" del Registro de productos y estado `productFormIsActive`; payload envía `isActive: true`; `app/page.test.ts` actualizado. tsc + 24 tests `page.test.ts` OK |
+| 44 | E-commerce: ganancia P2P por Costo Promedio Ponderado (WAC) | completado | Nuevo `modules/ecommerce/wac.ts` + `wac.test.ts` (pool por billetera, COGS, fee, sobregiro a margen 0, fallback histórico). `app/page.jsx`: KPI Ganancia P2P calculada con WAC sobre todo el histórico y ganancias realizadas del período; muestra WAC/saldo USDT. Formularios OCR y manual capturan `operationRate` y `feeBs`; `route.ts` persiste `metadata.{operationRate,quantityUsd,feeBs,wallet}` en POST y PATCH. `metrics.ts` usa el mismo motor. 54 archivos/387 tests + tsc + build OK. Sin commit |
+| 45 | Fix WAC: usar tasa P2P promedio del sistema al momento del registro + corregir orden/edición | completado | Causa real de “no cuadra” (5 txs 2026-12-03): sin `metadata.operationRate`, el monto USD era equivalente BCV y la tasa implícita quedaba en BCV (~934.29) en vez de P2P real (~1085.9-1086.4 del `exchange_rates` al `created_at`); además el WAC ordenaba solo por fecha y podía procesar venta antes que compra el mismo día. Se implementó motor WAC con inferencia de tasa P2P histórica. Luego el usuario pidió cancelar el cambio del KPI. |
+| 46 | Revert KPI Ganancia P2P a fórmula anterior (Ventas - Compras) | completado | `app/page.jsx`: KPI vuelve a `calcGananciasBs = ventas-compras` / USD igual; se quitó uso de WAC y avisos WAC del KPI. `modules/dashboard/metrics.ts`: `gananciaEcomUsd/Bs` vuelve a ventas-compras. `metrics.test.ts` restaurado. tsc + tests dirigidos OK. Sin commit. Archivos WAC/campos de tasa quedan en árbol pero no afectan el KPI. |
 
 ## Decisiones clave y contexto
 - Frecuencia opcional (backward-compatible); si se elige, los días son obligatorios. Frecuencia vacía limpia la programación.
@@ -59,4 +65,4 @@
 - Ediciones que omiten los campos preservan la programación previa.
 
 ## Próximo paso inmediato (Next Action)
-- Ninguno. Sync 2026-12-04: commit `9ae97` en `origin/main`; Vercel producción `crediflux-2zqogng8q` Ready; Supabase sin migraciones pendientes y datos corregidos.
+- Ninguno. Cambios locales listos y verificados; pendiente commit/despliegue cuando se solicite.

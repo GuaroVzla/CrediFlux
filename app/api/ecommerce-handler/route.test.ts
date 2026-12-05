@@ -8,6 +8,7 @@ const scope = vi.hoisted(() => {
     allow: true,
     user: { id: 'usr_1', role: 'admin' } as { id: string; role: string } | null,
     saveCount: 0,
+    ecommerce: [] as any[],
     ocrConfigured: true,
     OcrNotConfiguredError,
     globalPatterns: [
@@ -86,13 +87,13 @@ vi.mock('@/server/ocr/global-patterns', () => ({
 
 vi.mock('@/server/persistence/supabase-store', () => ({
   getStateForRequest: async () => ({
-    ecommerce: [],
+    ecommerce: scope.ecommerce,
     users: [scope.user],
     settings: { aiProvider: 'tesseract' },
     receiptPatterns: [{ id: 'pat-sesion', bankName: 'Banco del Usuario', isActive: true }],
   }),
   getPartialStateForRequest: async () => ({
-    ecommerce: [],
+    ecommerce: scope.ecommerce,
     users: [scope.user],
     settings: { aiProvider: 'tesseract' },
     receiptPatterns: [{ id: 'pat-sesion', bankName: 'Banco del Usuario', isActive: true }],
@@ -114,7 +115,7 @@ vi.mock('@/server/services/uploads.js', () => ({
 
 import { parseReceiptWithAI } from '@/server/services/ocr.js'
 import { resolveGlobalOcrPatterns } from '@/server/ocr/global-patterns'
-import { POST } from './route.js'
+import { PATCH, POST } from './route.js'
 
 function requestWith(fields: Record<string, unknown>): Request {
   const form = new Map(Object.entries(fields))
@@ -133,6 +134,7 @@ describe('M-003: POST /api/ecommerce-handler — validación antes de OCR y pers
     scope.allow = true
     scope.user = { id: 'usr_1', role: 'admin' }
     scope.saveCount = 0
+    scope.ecommerce = []
     scope.ocrConfigured = true
     scope.globalPatterns = [
       {
@@ -238,6 +240,93 @@ describe('M-003: POST /api/ecommerce-handler — validación antes de OCR y pers
     expect(parseReceiptWithAI).not.toHaveBeenCalled()
   })
 
+  it('persiste la tasa real y la comisión para el cálculo WAC', async () => {
+    const response = await POST(requestWith({
+      manual: 'true',
+      type: 'compra',
+      amountBs: '5200',
+      bcvRate: '36.5',
+      bankOrigin: 'Banesco',
+      reference: 'REF-WAC-1',
+      date: '2026-06-15',
+      operationRate: '52',
+      feeBs: '10',
+    }))
+
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.transaction.metadata).toMatchObject({
+      operationRate: 52,
+      quantityUsd: 100,
+      feeBs: 10,
+      wallet: 'USDT',
+    })
+    expect(scope.saveCount).toBe(1)
+  })
+
+  it('rechaza una tasa de operación negativa', async () => {
+    const response = await POST(requestWith({
+      manual: 'true',
+      type: 'venta',
+      amountBs: '100',
+      bcvRate: '40',
+      bankOrigin: 'Banesco',
+      reference: 'REF-WAC-2',
+      operationRate: '-1',
+    }))
+
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ success: false, code: 'INVALID_OPERATION_RATE' })
+    expect(scope.saveCount).toBe(0)
+  })
+
+  it('persiste un cambio con ganancia neta y total calculados', async () => {
+    const response = await POST(requestWith({
+      change: 'true',
+      origin: 'USD Fiat',
+      destination: 'Zelle',
+      amountUSD: '100',
+      percentage: '1.5',
+      date: '2026-12-04',
+    }))
+
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.transaction).toMatchObject({
+      userId: 'usr_1',
+      type: 'venta',
+      bankOrigin: 'USD Fiat',
+      bankDestination: 'Zelle',
+      amountUSD: 100,
+      ocrProvider: 'Cambio',
+      metadata: {
+        channel: 'change',
+        originFunds: 'USD Fiat',
+        destinationAccount: 'Zelle',
+        percentage: 1.5,
+        profitUsd: 1.5,
+        totalUsd: 101.5,
+      },
+    })
+    expect(scope.saveCount).toBe(1)
+    expect(parseReceiptWithAI).not.toHaveBeenCalled()
+  })
+
+  it('rechaza un cambio con porcentaje no permitido', async () => {
+    const response = await POST(requestWith({
+      change: 'true',
+      origin: 'USD Fiat',
+      destination: 'Zelle',
+      amountUSD: '100',
+      percentage: '7',
+      date: '2026-12-04',
+    }))
+
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ success: false, code: 'INVALID_CHANGE_PERCENTAGE' })
+    expect(scope.saveCount).toBe(0)
+  })
+
   it('devuelve 503 con mensaje del administrador si no hay motor OCR global configurado', async () => {
     scope.ocrConfigured = false
 
@@ -312,5 +401,77 @@ describe('M-003: POST /api/ecommerce-handler — validación antes de OCR y pers
     expect(parseArgs.registeredPatterns).toHaveLength(1)
     expect(parseArgs.registeredPatterns[0].id).toBe('pat-admin-1')
     expect(response.status).toBe(200)
+  })
+})
+
+describe('M-003: PATCH /api/ecommerce-handler — corregir tasa P2P en registros OCR', () => {
+  beforeEach(() => {
+    scope.allow = true
+    scope.user = { id: 'usr_1', role: 'admin' }
+    scope.saveCount = 0
+    scope.ecommerce = [{
+      id: 'ecom_ocr_1',
+      userId: 'usr_1',
+      type: 'venta',
+      date: '2026-12-03',
+      bankOrigin: 'Banesco',
+      reference: 'REF-1',
+      amountBs: 81400,
+      amountUSD: 87.12,
+      bcvRate: 934.2954,
+      ocrProvider: 'Tesseract.js (Motor Local)',
+      metadata: {},
+    }]
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  function patchWith(body: Record<string, unknown>): Request {
+    return { json: async () => body } as unknown as Request
+  }
+
+  it('permite editar la tasa real de un registro OCR y recalcula la cantidad', async () => {
+    const response = await PATCH(patchWith({
+      id: 'ecom_ocr_1',
+      type: 'venta',
+      bankOrigin: 'Banesco',
+      reference: 'REF-1',
+      amountBs: 81400,
+      bcvRate: 934.2954,
+      operationRate: 1036,
+      feeBs: 12,
+      date: '2026-12-03',
+    }))
+
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.transaction.metadata).toMatchObject({
+      wallet: 'USDT',
+      operationRate: 1036,
+      feeBs: 12,
+    })
+    expect(body.transaction.metadata.quantityUsd).toBeCloseTo(78.5714, 3)
+    // No debe convertir el registro OCR en manual.
+    expect(body.transaction.manual).toBeUndefined()
+    expect(scope.saveCount).toBe(1)
+  })
+
+  it('rechaza editar movimientos físicos o de cambio', async () => {
+    scope.ecommerce = [{
+      id: 'ecom_physical_1',
+      userId: 'usr_1',
+      type: 'venta',
+      metadata: { channel: 'physical' },
+      ocrProvider: 'Fisico',
+    }]
+
+    const response = await PATCH(patchWith({ id: 'ecom_physical_1' }))
+
+    expect(response.status).toBe(403)
+    expect(await response.json()).toMatchObject({ success: false, code: 'NOT_EDITABLE_RECORD' })
+    expect(scope.saveCount).toBe(0)
   })
 })

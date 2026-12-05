@@ -371,27 +371,31 @@ export function buildEcommerceBody(
     });
   }
 
-  const totalPurchasesBs = transactions
+  // Los registros de cambio no son compras/ventas operativas: no deben inflar
+  // los totales del resumen P2P.
+  const totalsTxs = transactions.filter((t: any) => t?.metadata?.channel !== 'change');
+
+  const totalPurchasesBs = totalsTxs
     .filter((t: any) => t.type === 'compra')
     .reduce((sum: number, t: any) => sum + (Number(t.amountBs) || Number(t.amount) || 0), 0);
-  const totalSalesBs = transactions
+  const totalSalesBs = totalsTxs
     .filter((t: any) => t.type === 'venta')
     .reduce((sum: number, t: any) => sum + (Number(t.amountBs) || Number(t.amount) || 0), 0);
   const netProfitBs = Number((totalSalesBs - totalPurchasesBs - assignedCapital).toFixed(2));
 
-  const totalPurchasesUSD = transactions
+  const totalPurchasesUSD = totalsTxs
     .filter((t: any) => t.type === 'compra')
     .reduce((sum: number, t: any) => sum + (Number(t.amountUSD) || 0), 0);
-  const totalSalesUSD = transactions
+  const totalSalesUSD = totalsTxs
     .filter((t: any) => t.type === 'venta')
     .reduce((sum: number, t: any) => sum + (Number(t.amountUSD) || 0), 0);
   const grossNetUSD = totalSalesUSD - totalPurchasesUSD;
   const netProfitUSD = Number((totalSalesUSD - totalPurchasesUSD - assignedCapital).toFixed(2));
 
-  const totalPurchases = Number(totalPurchasesUSD.toFixed(2)) || transactions
+  const totalPurchases = Number(totalPurchasesUSD.toFixed(2)) || totalsTxs
     .filter((t: any) => t.type === 'compra')
     .reduce((sum: number, t: any) => sum + (Number(t.amount) || 0), 0);
-  const totalSales = Number(totalSalesUSD.toFixed(2)) || transactions
+  const totalSales = Number(totalSalesUSD.toFixed(2)) || totalsTxs
     .filter((t: any) => t.type === 'venta')
     .reduce((sum: number, t: any) => sum + (Number(t.amount) || 0), 0);
   const netProfit = Number((totalSales - totalPurchases - assignedCapital).toFixed(2));

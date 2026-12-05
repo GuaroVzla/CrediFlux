@@ -110,8 +110,28 @@ const createEmptyManualRecord = () => ({
   bankOrigin: '',
   reference: '',
   amountBs: '',
+  operationRate: '',
+  feeBs: '',
   date: todayLocalIso()
 });
+
+/** Opciones del formulario de cambios (origen y cuenta destino). */
+const CHANGE_FUND_OPTIONS = ['USD Fiat', 'Zelle', 'Zinli', 'Wally', 'PayPal', 'Airtm', 'Bybit', 'Crypto Pay'];
+/** Porcentajes de ganancia permitidos en un cambio. */
+const CHANGE_PERCENTAGE_OPTIONS = ['1%', '1.5%', '2%', '2.5%', '3%', '3.5%', '4%', '4.5%', '5.5%', '6.5%'];
+const parseChangePercentage = (value) => {
+  const parsed = Number(String(value || '').replace('%', '').trim());
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+const createEmptyChangeForm = () => ({ origin: '', destination: '', amount: '', percentage: '' });
+/** Ganancia neta y total de un cambio a partir del monto y el porcentaje. */
+const computeChangeValues = (amount, percentage) => {
+  const base = Number(amount);
+  const pct = parseChangePercentage(percentage);
+  if (!Number.isFinite(base) || base <= 0 || pct <= 0) return { profit: 0, total: 0 };
+  const profit = Number(((base * pct) / 100).toFixed(2));
+  return { profit, total: Number((base + profit).toFixed(2)) };
+};
 
 /** Imagen de patrón con sustitución automática si la URL falla o expira. */
 const PatternImage = React.memo(function PatternImage({ src, alt, className = '', wrapperClassName = '' }) {
@@ -297,7 +317,6 @@ export default function CrediFluxApp() {
   const [productFormCost, setProductFormCost] = useState('');
   const [productFormIsUsdt, setProductFormIsUsdt] = useState(false);
   const [productFormIsCash, setProductFormIsCash] = useState(false);
-  const [productFormIsActive, setProductFormIsActive] = useState(true);
   const [productFormRates, setProductFormRates] = useState({ '2': '0', '3': '0', '4': '0', '5': '0', '6': '0' });
   const [productFormPaymentFrequency, setProductFormPaymentFrequency] = useState('');
   const [productFormPaymentWeekday, setProductFormPaymentWeekday] = useState('');
@@ -316,7 +335,6 @@ export default function CrediFluxApp() {
     // La bandera persistida es la fuente única; `isCashProduct` sólo contempla
     // productos legacy donde el efectivo se deducía del nombre o la categoría.
     setProductFormIsCash(isCashProduct(productModal.data));
-    setProductFormIsActive(productModal.data?.isActive !== false);
     setProductFormRates({
       '2': String(productModal.data?.installmentRates?.['2'] ?? 0),
       '3': String(productModal.data?.installmentRates?.['3'] ?? 0),
@@ -412,7 +430,9 @@ export default function CrediFluxApp() {
     file: null,
     filePreview: null,
     processing: false,
-    ocrExtracted: null
+    ocrExtracted: null,
+    operationRate: '',
+    feeBs: ''
   });
 
   // Registro manual de transacciones (creación y edición, sin comprobante OCR)
@@ -429,13 +449,17 @@ export default function CrediFluxApp() {
   const [calcDate, setCalcDate] = useState(new Date().toISOString().slice(0, 7));
   const fileInputRef = useRef(null);
 
-  // Movimientos físicos (e-commerce)
-  const [physicalMoveModal, setPhysicalMoveModal] = useState({ open: false, kind: 'menu' }); // kind: menu|compra|venta
-  const [physicalForm, setPhysicalForm] = useState({ amountUSD: '', currency: 'USDT' });
-  const [physicalSaving, setPhysicalSaving] = useState(false);
-  const [showPhysicalHistory, setShowPhysicalHistory] = useState(false);
-  const [physicalHistoryPeriod, setPhysicalHistoryPeriod] = useState('month');
-  const [physicalHistoryDate, setPhysicalHistoryDate] = useState(new Date().toISOString().slice(0, 7));
+  // Cambios (e-commerce): registro de operaciones con ganancia por porcentaje
+  const [changeModal, setChangeModal] = useState({ open: false });
+  const [changeForm, setChangeForm] = useState(createEmptyChangeForm);
+  const [changeSaving, setChangeSaving] = useState(false);
+  const [showChangeHistory, setShowChangeHistory] = useState(false);
+  const [changeHistoryStart, setChangeHistoryStart] = useState('');
+  const [changeHistoryEnd, setChangeHistoryEnd] = useState('');
+  const [changeHistorySearch, setChangeHistorySearch] = useState('');
+  const [changeHistorySort, setChangeHistorySort] = useState({ field: 'date', dir: 'desc' });
+  const [changeDeletingId, setChangeDeletingId] = useState(null);
+  const changeFormValues = computeChangeValues(changeForm.amount, changeForm.percentage);
 
   // Search & Filter
   const [clientSearch, setClientSearch] = useState('');
@@ -1708,6 +1732,7 @@ export default function CrediFluxApp() {
     payments,
     products,
     ecommerceTransactions: ecommerceData?.transactions,
+    exchangeRates: ecommerceData?.exchangeRates,
     capitalMovements,
     netCapital: capitalSummary?.netCapital,
     bcvRate: dolarRates?.oficial,
@@ -1717,7 +1742,7 @@ export default function CrediFluxApp() {
     dashDateFrom,
     dashDateTo,
   }), [
-    loans, payments, products, ecommerceData?.transactions, capitalMovements,
+    loans, payments, products, ecommerceData?.transactions, ecommerceData?.exchangeRates, capitalMovements,
     capitalSummary?.netCapital, dolarRates?.oficial,
     dashPeriodMode, dashMonth, dashYear, dashDateFrom, dashDateTo,
   ]);
@@ -1784,6 +1809,12 @@ export default function CrediFluxApp() {
       // La fecha del formulario sólo debe imponerse si el operador la cambió:
       // de lo contrario manda la fecha impresa en el comprobante (OCR).
       if (ocrForm.dateTouched && ocrForm.date) formData.append('date', ocrForm.date);
+      if (String(ocrForm.operationRate).trim() !== '') {
+        formData.append('operationRate', String(ocrForm.operationRate).trim());
+      }
+      if (String(ocrForm.feeBs).trim() !== '') {
+        formData.append('feeBs', String(ocrForm.feeBs).trim());
+      }
       if (ocrForm.file) {
         formData.append('receiptFile', ocrForm.file);
         const visualSignature = await computeVisualSignature(ocrForm.file);
@@ -1832,7 +1863,9 @@ export default function CrediFluxApp() {
           file: null,
           filePreview: null,
           processing: false,
-          ocrExtracted: data.ocr?.data || null
+          ocrExtracted: data.ocr?.data || null,
+          operationRate: '',
+          feeBs: ''
         });
         if (fileInputRef.current) fileInputRef.current.value = '';
         fetchAllData();
@@ -1875,6 +1908,8 @@ export default function CrediFluxApp() {
       bankOrigin: tx.bankOrigin || tx.bank || '',
       reference: tx.reference || '',
       amountBs: Number.isFinite(amountBsValue) ? String(Number(amountBsValue.toFixed(2))) : '',
+      operationRate: Number(tx.metadata?.operationRate) > 0 ? String(tx.metadata.operationRate) : '',
+      feeBs: Number(tx.metadata?.feeBs) > 0 ? String(tx.metadata.feeBs) : '',
       date: String(tx.date || '').slice(0, 10) || todayLocalIso()
     });
   };
@@ -1920,6 +1955,8 @@ export default function CrediFluxApp() {
       reference: manualRecord.reference.trim(),
       amountBs,
       bcvRate,
+      operationRate: manualRecord.operationRate,
+      feeBs: manualRecord.feeBs,
       date: isEdit ? manualRecord.date : todayLocalIso()
     };
 
@@ -1957,7 +1994,7 @@ export default function CrediFluxApp() {
         return;
       }
 
-      notify(isEdit ? 'Registro manual actualizado correctamente.' : 'Registro manual guardado correctamente.');
+      notify(isEdit ? 'Registro actualizado correctamente.' : 'Registro manual guardado correctamente.');
       setManualRecord(createEmptyManualRecord());
       fetchAllData();
     } catch (err) {
@@ -2000,22 +2037,29 @@ export default function CrediFluxApp() {
     }
   };
 
-  const handleRegisterPhysicalMove = async (kind) => {
+  const handleRegisterChange = async (e) => {
+    e?.preventDefault?.();
     if (!currentUser) return;
     if (checkIsExpired(currentUser)) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
-    const amountUSD = Number(physicalForm.amountUSD);
-    const currency = String(physicalForm.currency || '').trim();
-    const allowed = ['USDT', 'Dólar físico', 'Zelle', 'Zinli'];
-    if (!Number.isFinite(amountUSD) || amountUSD <= 0) { notify('El monto en USD debe ser mayor a cero.', 'error'); return; }
-    if (!allowed.includes(currency)) { notify('Selecciona una moneda válida.', 'error'); return; }
 
-    setPhysicalSaving(true);
+    const origin = String(changeForm.origin || '').trim();
+    const destination = String(changeForm.destination || '').trim();
+    const amountUSD = Number(changeForm.amount);
+    const percentage = parseChangePercentage(changeForm.percentage);
+
+    if (!CHANGE_FUND_OPTIONS.includes(origin)) { notify('Selecciona el origen de los fondos.', 'error'); return; }
+    if (!CHANGE_FUND_OPTIONS.includes(destination)) { notify('Selecciona la cuenta destino.', 'error'); return; }
+    if (!Number.isFinite(amountUSD) || amountUSD <= 0) { notify('El monto de cambio debe ser mayor a cero.', 'error'); return; }
+    if (!CHANGE_PERCENTAGE_OPTIONS.includes(changeForm.percentage)) { notify('Selecciona un porcentaje válido.', 'error'); return; }
+
+    setChangeSaving(true);
     try {
       const fd = new FormData();
-      fd.append('physical', 'true');
-      fd.append('type', kind === 'compra' ? 'compra_usdt' : 'venta_usdt');
+      fd.append('change', 'true');
+      fd.append('origin', origin);
+      fd.append('destination', destination);
       fd.append('amountUSD', String(amountUSD.toFixed(2)));
-      fd.append('currency', currency);
+      fd.append('percentage', String(percentage));
       fd.append('date', todayLocalIso());
       const res = await fetch('/api/ecommerce', {
         method: 'POST',
@@ -2025,17 +2069,39 @@ export default function CrediFluxApp() {
       const data = await res.json();
       if (data.licenseExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
       if (data.success) {
-        notify(data.message || 'Movimiento físico registrado');
-        setPhysicalMoveModal({ open: false, kind: 'menu' });
-        setPhysicalForm({ amountUSD: '', currency: 'USDT' });
+        notify('Cambio registrado exitosamente');
+        setChangeForm(createEmptyChangeForm());
+        setChangeModal({ open: false });
         fetchAllData();
       } else {
-        notify(data.error || 'Error al registrar movimiento físico', 'error');
+        notify(data.error || 'Error al registrar el cambio', 'error');
       }
     } catch (err) {
       notify('Error al comunicarse con el servidor', 'error');
     } finally {
-      setPhysicalSaving(false);
+      setChangeSaving(false);
+    }
+  };
+
+  const handleDeleteChange = async (id) => {
+    if (!currentUser) return;
+    if (checkIsExpired(currentUser)) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
+    if (!confirm('¿Eliminar este registro de cambio? El KPI Ganancia Cambios se recalculará.')) return;
+    setChangeDeletingId(id);
+    try {
+      const res = await fetch(`/api/ecommerce?id=${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { 'x-user-id': currentUser.id }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data.licenseExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
+      if (!res.ok || !data.success) throw new Error(data.error || 'Error al eliminar el cambio');
+      notify('Cambio eliminado y KPI actualizado');
+      fetchAllData();
+    } catch (err) {
+      notify(err?.message || 'Error al eliminar el cambio', 'error');
+    } finally {
+      setChangeDeletingId(null);
     }
   };
 
@@ -5131,7 +5197,7 @@ export default function CrediFluxApp() {
         {activeTab === 'ecommerce' && (() => {
           // Filtrado de transacciones para la tabla
           const filteredTxs = (ecommerceData.transactions || []).filter(tx => {
-            if (tx?.metadata?.channel === 'physical' || tx?.ocrProvider === 'Fisico') return false;
+            if (tx?.metadata?.channel === 'physical' || tx?.metadata?.channel === 'change' || tx?.ocrProvider === 'Fisico') return false;
             const matchesType = txTypeFilter === 'todos' ? true : tx.type === txTypeFilter;
             const searchLower = debouncedTxSearch.toLowerCase().trim();
             if (!searchLower) return matchesType;
@@ -5198,8 +5264,10 @@ export default function CrediFluxApp() {
             return true;
           });
           const isPhysicalTx = (tx) => tx?.metadata?.channel === 'physical' || tx?.ocrProvider === 'Fisico';
-          const calcEcomTransactions = calcTransactions.filter(tx => !isPhysicalTx(tx));
-          const calcPhysicalTransactions = calcTransactions.filter(tx => isPhysicalTx(tx));
+          const isChangeTx = (tx) => tx?.metadata?.channel === 'change';
+          // El P2P excluye tanto movimientos físicos legados como registros de cambio.
+          const calcEcomTransactions = calcTransactions.filter(tx => !isPhysicalTx(tx) && !isChangeTx(tx));
+          const calcChangeTransactions = calcTransactions.filter(isChangeTx);
 
           const calcComprasBs = calcEcomTransactions
             .filter(t => t.type === 'compra')
@@ -5207,23 +5275,24 @@ export default function CrediFluxApp() {
           const calcVentasBs = calcEcomTransactions
             .filter(t => t.type === 'venta')
             .reduce((sum, t) => sum + (Number(t.amountBs) || 0), 0);
-          // GANANCIA NETA: solo ingresos operativos menos costos operativos.
-          // Excluye movimientos físicos.
-          const calcGananciasBs = calcVentasBs - calcComprasBs;
-
           const calcComprasUSD = calcEcomTransactions
             .filter(t => t.type === 'compra')
             .reduce((sum, t) => sum + (Number(t.amountUSD) || Number(t.amount) || 0), 0);
           const calcVentasUSD = calcEcomTransactions
             .filter(t => t.type === 'venta')
             .reduce((sum, t) => sum + (Number(t.amountUSD) || Number(t.amount) || 0), 0);
+
+          // GANANCIA NETA P2P: ventas menos compras (solo operaciones no físicas/cambios).
+          const calcGananciasBs = calcVentasBs - calcComprasBs;
           const calcGananciasUSD = calcVentasUSD - calcComprasUSD;
 
-          // Cambios: saldo neto algebraico en USD de movimientos físicos (venta +, compra -).
-          const calcCambiosUSD = calcPhysicalTransactions.reduce((sum, t) => {
-            const usd = Number(t.amountUSD) || 0;
-            return sum + (t.type === 'venta' ? usd : -usd);
-          }, 0);
+          // Ganancia Cambios: suma de la ganancia neta de cada cambio activo
+          // (monto de cambio × porcentaje / 100).
+          const calcCambiosUSD = Number(calcChangeTransactions.reduce((sum, t) => {
+            const fallback = (Number(t.amountUSD) || 0) * (Number(t.metadata?.percentage) || 0) / 100;
+            const profit = Number(t.metadata?.profitUsd);
+            return sum + (Number.isFinite(profit) ? profit : Number(fallback.toFixed(2)));
+          }, 0).toFixed(2));
 
           // Ganancia P2P + Cambios: suma de la ganancia P2P (ventas − compras)
           // y la ganancia por cambios, ambas en USD.
@@ -5377,6 +5446,7 @@ export default function CrediFluxApp() {
                       <div className={`text-sm font-bold ${calcGananciasUSD >= 0 ? 'text-emerald-400' : 'text-rose-300'}`}>
                         {calcGananciasUSD >= 0 ? '+' : ''}${calcGananciasUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} <span className="text-xs font-normal text-slate-400">USD</span>
                       </div>
+
                     </div>
                   </div>
 
@@ -5391,7 +5461,7 @@ export default function CrediFluxApp() {
                         {calcCambiosUSD >= 0 ? '+' : ''}${calcCambiosUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-sm font-semibold">USD</span>
                       </div>
                       <div className="text-sm font-bold text-slate-400">
-                        Registro de cambios <span className="text-xs font-normal text-slate-400">(USD)</span>
+                        Ganancia neta de cambios <span className="text-xs font-normal text-slate-400">(USD)</span>
                       </div>
                     </div>
                   </div>
@@ -5416,10 +5486,10 @@ export default function CrediFluxApp() {
                 <div className="mt-5 flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => { setPhysicalForm({ amountUSD: '', currency: 'USDT' }); setPhysicalMoveModal({ open: true, kind: 'menu' }); }}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold transition-colors"
+                    onClick={() => { setChangeForm(createEmptyChangeForm()); setChangeModal({ open: true }); }}
+                    className="inline-flex items-center gap-2.5 px-6 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 text-sm font-extrabold shadow-lg shadow-emerald-500/20 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
                   >
-                    <ArrowLeftRight className="w-4 h-4 text-emerald-400" />
+                    <ArrowLeftRight className="w-5 h-5" />
                     Registro de Cambios
                   </button>
                 </div>
@@ -5528,6 +5598,44 @@ export default function CrediFluxApp() {
                       </button>
                     </div>
 
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label htmlFor="ocr-operation-rate" className="block text-xs font-semibold uppercase tracking-wide text-slate-300 mb-1.5">
+                          Tasa de la operación (Bs/USDT) <span className="text-slate-500 normal-case">· opcional</span>
+                        </label>
+                        <input
+                          id="ocr-operation-rate"
+                          type="number"
+                          min="0.0001"
+                          step="0.01"
+                          inputMode="decimal"
+                          placeholder={dolarRates?.p2pAverage ? String(dolarRates.p2pAverage) : 'Ej. 52.00'}
+                          value={ocrForm.operationRate}
+                          onChange={(e) => setOcrForm({ ...ocrForm, operationRate: e.target.value })}
+                          className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-2"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="ocr-fee-bs" className="block text-xs font-semibold uppercase tracking-wide text-slate-300 mb-1.5">
+                          Comisión (Bs) <span className="text-slate-500 normal-case">· opcional</span>
+                        </label>
+                        <input
+                          id="ocr-fee-bs"
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          inputMode="decimal"
+                          placeholder="0.00"
+                          value={ocrForm.feeBs}
+                          onChange={(e) => setOcrForm({ ...ocrForm, feeBs: e.target.value })}
+                          className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-2"
+                        />
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Con la tasa real se calcula el costo promedio ponderado (WAC) y la ganancia neta. Si se deja vacía se usa la tasa implícita del comprobante.
+                    </p>
+
                     {ocrForm.ocrExtracted && (
                       <div className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-xs text-emerald-100 space-y-1">
                         <p className="font-semibold text-emerald-400">✓ Datos extraídos por OCR</p>
@@ -5591,10 +5699,10 @@ export default function CrediFluxApp() {
                         </select>
                         <button
                           type="button"
-                          onClick={() => setShowPhysicalHistory(true)}
+                          onClick={() => setShowChangeHistory(true)}
                           className="px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-xs text-slate-200 hover:text-white hover:border-emerald-500/40 font-semibold"
                         >
-                          Historial Cambios
+                          Historial de Cambios
                         </button>
                       </div>
                     </div>
@@ -5731,176 +5839,313 @@ export default function CrediFluxApp() {
                 </div>
               </div>
 
-              {physicalMoveModal.open && (
+              {changeModal.open && (
                 <div role="dialog" aria-modal="true" aria-label="Registro de Cambios" tabIndex={-1} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
-                  <div className={`w-full max-w-md ${settingsModalCls} border rounded-3xl p-5 shadow-2xl`}>
+                  <div className={`w-full max-w-lg ${settingsModalCls} border rounded-3xl p-5 shadow-2xl`}>
                     <div className={`flex items-center justify-between pb-4 border-b ${settingsModalBorderCls}`}>
-                      <h3 className="font-bold text-base text-slate-200">
-                        {physicalMoveModal.kind === 'menu' ? 'Registro de Cambios' : physicalMoveModal.kind === 'compra' ? 'Compras fisicos' : 'Ventas fisicas'}
-                      </h3>
-                      <button type="button" onClick={() => setPhysicalMoveModal({ open: false, kind: 'menu' })} className="p-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-white">
+                      <h3 className="font-bold text-base text-slate-200">Registro de Cambios</h3>
+                      <button type="button" onClick={() => setChangeModal({ open: false })} className="p-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-white">
                         <X className="w-5 h-5" />
                       </button>
                     </div>
 
-                    {physicalMoveModal.kind === 'menu' ? (
-                      <div className="mt-4 grid grid-cols-1 gap-3">
-                        <button type="button" onClick={() => { setPhysicalForm({ amountUSD: '', currency: 'USDT' }); setPhysicalMoveModal({ open: true, kind: 'compra' }); }} className="w-full px-4 py-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 font-bold text-sm text-left">
-                          Compras fisicos
-                          <span className="block text-[11px] font-normal text-slate-400 mt-0.5">Registrar compra física en USD</span>
-                        </button>
-                        <button type="button" onClick={() => { setPhysicalForm({ amountUSD: '', currency: 'USDT' }); setPhysicalMoveModal({ open: true, kind: 'venta' }); }} className="w-full px-4 py-3 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 font-bold text-sm text-left">
-                          Ventas fisicas
-                          <span className="block text-[11px] font-normal text-slate-400 mt-0.5">Registrar venta física en USD</span>
-                        </button>
-                      </div>
-                    ) : (
-                      <form className="mt-4 space-y-4" onSubmit={(e) => { e.preventDefault(); handleRegisterPhysicalMove(physicalMoveModal.kind); }}>
+                    <form className="mt-4 space-y-4" onSubmit={handleRegisterChange}>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
-                          <label className="block text-slate-300 font-semibold mb-1 text-xs">
-                            {physicalMoveModal.kind === 'compra' ? 'Monto comprado (USD)' : 'Monto vendido (USD)'}
-                          </label>
+                          <label htmlFor="change-origin" className="block text-slate-300 font-semibold mb-1 text-xs">Origen de los fondos</label>
+                          <select
+                            id="change-origin"
+                            required
+                            value={changeForm.origin}
+                            onChange={(e) => setChangeForm(prev => ({ ...prev, origin: e.target.value }))}
+                            className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`}
+                          >
+                            <option value="">Selecciona…</option>
+                            {CHANGE_FUND_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
+                          </select>
+                        </div>
+                        <div>
+                          <label htmlFor="change-destination" className="block text-slate-300 font-semibold mb-1 text-xs">Cuenta destino</label>
+                          <select
+                            id="change-destination"
+                            required
+                            value={changeForm.destination}
+                            onChange={(e) => setChangeForm(prev => ({ ...prev, destination: e.target.value }))}
+                            className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`}
+                          >
+                            <option value="">Selecciona…</option>
+                            {CHANGE_FUND_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label htmlFor="change-amount" className="block text-slate-300 font-semibold mb-1 text-xs">Monto de cambio (USD)</label>
                           <input
+                            id="change-amount"
                             type="number"
                             min="0.01"
                             step="0.01"
                             required
-                            value={physicalForm.amountUSD}
-                            onChange={(e) => setPhysicalForm(prev => ({ ...prev, amountUSD: e.target.value }))}
+                            value={changeForm.amount}
+                            onChange={(e) => setChangeForm(prev => ({ ...prev, amount: e.target.value }))}
                             className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`}
                             placeholder="0.00"
                           />
                         </div>
                         <div>
-                          <label className="block text-slate-300 font-semibold mb-1 text-xs">{physicalMoveModal.kind === 'compra' ? 'Moneda' : 'Tipo (moneda/método)'}</label>
+                          <label htmlFor="change-percentage" className="block text-slate-300 font-semibold mb-1 text-xs">Porcentaje</label>
                           <select
+                            id="change-percentage"
                             required
-                            value={physicalForm.currency}
-                            onChange={(e) => setPhysicalForm(prev => ({ ...prev, currency: e.target.value }))}
+                            value={changeForm.percentage}
+                            onChange={(e) => setChangeForm(prev => ({ ...prev, percentage: e.target.value }))}
                             className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`}
                           >
-                            <option value="USDT">USDT</option>
-                            <option value="Dólar físico">Dólar físico</option>
-                            <option value="Zelle">Zelle</option>
-                            <option value="Zinli">Zinli</option>
+                            <option value="">Selecciona…</option>
+                            {CHANGE_PERCENTAGE_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
                           </select>
                         </div>
-                        <div className="flex items-center justify-between gap-2 pt-2">
-                          <button type="button" onClick={() => setPhysicalMoveModal({ open: true, kind: 'menu' })} className="px-3 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-300 text-xs font-semibold">Atrás</button>
-                          <button type="submit" disabled={physicalSaving} className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-60 text-slate-950 text-xs font-bold inline-flex items-center gap-2">
-                            {physicalSaving && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-                            {physicalSaving ? 'Registrando…' : 'Registrar'}
-                          </button>
-                        </div>
-                      </form>
-                    )}
+                      </div>
+
+                      <div>
+                        <label htmlFor="change-profit" className="block text-slate-300 font-semibold mb-1 text-xs">Porcen. Ganancia</label>
+                        <input
+                          id="change-profit"
+                          type="text"
+                          readOnly
+                          value={`$${changeFormValues.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                          className={`w-full px-3 py-2 rounded-xl border text-sm font-bold text-emerald-300 cursor-default ${settingsFieldTheme}`}
+                        />
+                        <p className="mt-1.5 text-sm font-semibold text-slate-300">
+                          Ganancia neta: <span className="text-base font-bold text-emerald-400">${changeFormValues.profit.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                        </p>
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2 pt-2">
+                        <button type="button" onClick={() => setChangeModal({ open: false })} className="px-3 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-300 text-xs font-semibold">Cancelar</button>
+                        <button type="submit" disabled={changeSaving} className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-60 text-slate-950 text-xs font-bold inline-flex items-center gap-2">
+                          {changeSaving && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                          {changeSaving ? 'Registrando…' : 'Registrar'}
+                        </button>
+                      </div>
+                    </form>
                   </div>
                 </div>
               )}
 
-              {showPhysicalHistory && (() => {
-                const physicalTxs = (ecommerceData.transactions || [])
-                  .filter(tx => tx?.metadata?.channel === 'physical' || tx?.ocrProvider === 'Fisico')
-                  .filter(tx => {
-                    const txDate = tx.date || (tx.createdAt ? tx.createdAt.slice(0, 10) : '');
-                    if (!txDate) return false;
-                    if (physicalHistoryPeriod === 'day') return txDate === physicalHistoryDate;
-                    if (physicalHistoryPeriod === 'month') return txDate.startsWith(physicalHistoryDate);
-                    if (physicalHistoryPeriod === 'year') return txDate.startsWith(physicalHistoryDate);
-                    return true;
-                  })
-                  .slice()
-                  .sort((a, b) => String(a.date || a.createdAt || '').localeCompare(String(b.date || b.createdAt || '')));
-                const compras = physicalTxs.filter(tx => tx.type === 'compra');
-                const ventas = physicalTxs.filter(tx => tx.type === 'venta');
-                const rows = Array.from({ length: Math.max(compras.length, ventas.length) }, (_, i) => ({ compra: compras[i] || null, venta: ventas[i] || null }));
-                const handleDeletePhysicalRow = async (row) => {
-                  if (!currentUser) return;
-                  if (checkIsExpired(currentUser)) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
-                  const ids = [row.compra?.id, row.venta?.id].filter(Boolean);
-                  if (ids.length === 0) return;
-                  if (!confirm('¿Eliminar esta fila del Historial Cambios? Se eliminarán los movimientos físicos de la fila y se recalcularán los KPIs.')) return;
-                  try {
-                    for (const id of ids) {
-                      const res = await fetch(`/api/ecommerce?id=${encodeURIComponent(id)}`, {
-                        method: 'DELETE',
-                        headers: { 'x-user-id': currentUser.id }
-                      });
-                      const data = await res.json().catch(() => ({}));
-                      if (data.licenseExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
-                      if (!res.ok || !data.success) throw new Error(data.error || 'Error al eliminar movimiento físico');
-                    }
-                    notify('Fila eliminada y cálculos actualizados');
-                  } catch (err) {
-                    notify(err?.message || 'Error al eliminar la fila', 'error');
-                  } finally {
-                    fetchAllData();
-                  }
+              {showChangeHistory && (() => {
+                const changeProfit = (tx) => {
+                  const stored = Number(tx.metadata?.profitUsd);
+                  if (Number.isFinite(stored)) return stored;
+                  const amount = Number(tx.amountUSD) || 0;
+                  const pct = Number(tx.metadata?.percentage) || 0;
+                  return Number(((amount * pct) / 100).toFixed(2));
                 };
+                const changeTotal = (tx) => {
+                  const stored = Number(tx.metadata?.totalUsd);
+                  if (Number.isFinite(stored)) return stored;
+                  return Number(((Number(tx.amountUSD) || 0) + changeProfit(tx)).toFixed(2));
+                };
+                const formatChangeDate = (tx) => {
+                  const raw = tx.createdAt || tx.date;
+                  if (!raw) return '—';
+                  const date = new Date(raw);
+                  if (Number.isNaN(date.getTime())) return String(raw);
+                  return date.toLocaleString('es-VE', {
+                    day: '2-digit', month: '2-digit', year: 'numeric',
+                    hour: '2-digit', minute: '2-digit',
+                  });
+                };
+
+                // Registros de cambio filtrados por rango de fechas.
+                const rangeTxs = (ecommerceData.transactions || [])
+                  .filter(tx => tx?.metadata?.channel === 'change')
+                  .filter(tx => {
+                    const txDate = String(tx.date || (tx.createdAt || '').slice(0, 10)).slice(0, 10);
+                    if (!txDate) return false;
+                    if (changeHistoryStart && txDate < changeHistoryStart) return false;
+                    if (changeHistoryEnd && txDate > changeHistoryEnd) return false;
+                    return true;
+                  });
+
+                // Filtro de búsqueda: origen, destino, fecha, monto, porcentaje y ganancia.
+                const searchTerm = changeHistorySearch.trim().toLowerCase();
+                const searchedTxs = searchTerm
+                  ? rangeTxs.filter(tx => {
+                      const haystack = [
+                        tx.metadata?.originFunds || tx.bankOrigin || '',
+                        tx.metadata?.destinationAccount || tx.bankDestination || '',
+                        formatChangeDate(tx),
+                        String(tx.date || ''),
+                        Number(tx.amountUSD || 0).toFixed(2),
+                        `${Number(tx.metadata?.percentage || 0)}%`,
+                        changeProfit(tx).toFixed(2),
+                        changeTotal(tx).toFixed(2),
+                      ].join(' ').toLowerCase();
+                      return haystack.includes(searchTerm);
+                    })
+                  : rangeTxs;
+
+                // Ordenamiento A-Z / numérico según la columna activa.
+                const sortGetters = {
+                  date: (tx) => String(tx.createdAt || tx.date || ''),
+                  origin: (tx) => String(tx.metadata?.originFunds || tx.bankOrigin || ''),
+                  destination: (tx) => String(tx.metadata?.destinationAccount || tx.bankDestination || ''),
+                  amount: (tx) => Number(tx.amountUSD) || 0,
+                  percentage: (tx) => Number(tx.metadata?.percentage) || 0,
+                  profit: (tx) => changeProfit(tx),
+                };
+                const sortDirection = changeHistorySort.dir === 'asc' ? 1 : -1;
+                const changeTxs = searchedTxs.slice().sort((a, b) => {
+                  const getter = sortGetters[changeHistorySort.field] || sortGetters.date;
+                  const av = getter(a);
+                  const bv = getter(b);
+                  const cmp = (typeof av === 'number' && typeof bv === 'number')
+                    ? av - bv
+                    : String(av).localeCompare(String(bv), 'es', { sensitivity: 'base', numeric: true });
+                  return cmp * sortDirection;
+                });
+
+                const toggleChangeSort = (field) => {
+                  setChangeHistorySort(prev => prev.field === field
+                    ? { field, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+                    : { field, dir: field === 'date' ? 'desc' : 'asc' });
+                };
+                const sortHeader = (field, label, alignClass = 'text-left') => {
+                  const active = changeHistorySort.field === field;
+                  const isText = field === 'origin' || field === 'destination';
+                  const indicator = active
+                    ? (isText ? (changeHistorySort.dir === 'asc' ? 'A-Z' : 'Z-A') : (changeHistorySort.dir === 'asc' ? 'ASC' : 'DESC'))
+                    : (isText ? 'A-Z' : '↕');
+                  return (
+                    <th
+                      aria-sort={active ? (changeHistorySort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                      className={`px-3 py-3 whitespace-nowrap ${alignClass}`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleChangeSort(field)}
+                        title={`Ordenar por ${label}`}
+                        className={`inline-flex items-center gap-1 uppercase tracking-wide transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 rounded ${active ? 'text-emerald-400' : 'text-slate-400 hover:text-slate-200'}`}
+                      >
+                        <span>{label}</span>
+                        <span className={`text-[9px] font-bold ${active ? 'text-emerald-400' : 'text-slate-500'}`}>{indicator}</span>
+                      </button>
+                    </th>
+                  );
+                };
+
+                const totalProfit = Number(changeTxs.reduce((sum, tx) => sum + changeProfit(tx), 0).toFixed(2));
+
                 return (
-                  <div role="dialog" aria-modal="true" aria-label="Historial Cambios" tabIndex={-1} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+                  <div role="dialog" aria-modal="true" aria-label="Historial de Cambios" tabIndex={-1} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
                     <div className={`w-full max-w-5xl ${settingsModalCls} border rounded-3xl p-5 shadow-2xl max-h-[90dvh] overflow-y-auto`}>
                       <div className={`flex flex-col gap-3 pb-4 border-b ${settingsModalBorderCls} md:flex-row md:items-center md:justify-between`}>
-                        <h3 className="font-bold text-base text-slate-200">Historial Cambios</h3>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <div className="flex shrink-0 bg-slate-800 p-1 rounded-2xl border border-slate-700">
-                            <button type="button" onClick={() => { setPhysicalHistoryPeriod('day'); setPhysicalHistoryDate(todayLocalIso()); }} className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold transition-all ${physicalHistoryPeriod === 'day' ? 'bg-emerald-500 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'}`}>Día</button>
-                            <button type="button" onClick={() => { setPhysicalHistoryPeriod('month'); setPhysicalHistoryDate(new Date().toISOString().slice(0, 7)); }} className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold transition-all ${physicalHistoryPeriod === 'month' ? 'bg-emerald-500 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'}`}>Mes</button>
-                            <button type="button" onClick={() => { setPhysicalHistoryPeriod('year'); setPhysicalHistoryDate(new Date().getFullYear().toString()); }} className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold transition-all ${physicalHistoryPeriod === 'year' ? 'bg-emerald-500 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'}`}>Año</button>
+                        <div>
+                          <h3 className="font-bold text-base text-slate-200">Historial de Cambios</h3>
+                          <div className="mt-1.5 flex items-center gap-2">
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Total ganancia</span>
+                            <span className="rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-1 text-base font-extrabold tabular-nums text-emerald-400">
+                              ${totalProfit.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
                           </div>
-                          {physicalHistoryPeriod === 'day' && (
-                            <input type="date" aria-label="Fecha historial cambios" value={physicalHistoryDate} onChange={(e) => setPhysicalHistoryDate(e.target.value)} className="px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-2" />
-                          )}
-                          {physicalHistoryPeriod === 'month' && (
-                            <input type="month" aria-label="Mes historial cambios" value={physicalHistoryDate} onChange={(e) => setPhysicalHistoryDate(e.target.value)} className="px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-2" />
-                          )}
-                          {physicalHistoryPeriod === 'year' && (
-                            <input type="number" aria-label="Año historial cambios" min="2020" max="2035" value={physicalHistoryDate} onChange={(e) => setPhysicalHistoryDate(e.target.value)} className="w-24 px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white font-mono focus:outline-none focus:ring-2" />
-                          )}
-                          <button type="button" onClick={() => setShowPhysicalHistory(false)} className="p-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-white">
+                        </div>
+                        <div className="flex flex-wrap items-end gap-2">
+                          <div>
+                            <label htmlFor="change-history-search" className="block text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-1">Buscar</label>
+                            <div className="relative">
+                              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" aria-hidden="true" />
+                              <input
+                                id="change-history-search"
+                                type="search"
+                                value={changeHistorySearch}
+                                onChange={(e) => setChangeHistorySearch(e.target.value)}
+                                placeholder="Origen, destino, monto…"
+                                className="w-48 pl-8 pr-3 py-1.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2"
+                              />
+                            </div>
+                          </div>
+                          <div>
+                            <label htmlFor="change-history-start" className="block text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-1">Fecha inicio</label>
+                            <input
+                              id="change-history-start"
+                              type="date"
+                              value={changeHistoryStart}
+                              onChange={(e) => setChangeHistoryStart(e.target.value)}
+                              className="px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-2"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="change-history-end" className="block text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-1">Fecha fin</label>
+                            <input
+                              id="change-history-end"
+                              type="date"
+                              value={changeHistoryEnd}
+                              onChange={(e) => setChangeHistoryEnd(e.target.value)}
+                              className="px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-2"
+                            />
+                          </div>
+                          <button type="button" onClick={() => { setChangeHistoryStart(''); setChangeHistoryEnd(''); setChangeHistorySearch(''); }} className="px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-xs text-slate-300 hover:text-white font-semibold">Limpiar</button>
+                          <button type="button" onClick={() => setShowChangeHistory(false)} className="p-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-white">
                             <X className="w-5 h-5" />
                           </button>
                         </div>
                       </div>
                       <div className="mt-4 overflow-x-auto rounded-2xl border border-slate-800">
-                        <table className="w-full min-w-[860px] text-xs">
+                        <table className="w-full min-w-[900px] text-xs">
                           <thead className="bg-slate-800/80 text-slate-400 uppercase tracking-wide font-semibold border-b border-slate-700/60">
                             <tr>
-                              <th className="px-4 py-3 text-left whitespace-nowrap">Fecha compra</th>
-                              <th className="px-4 py-3 text-right whitespace-nowrap">Compra (USD)</th>
-                              <th className="px-4 py-3 text-left whitespace-nowrap">Moneda</th>
-                              <th className="px-4 py-3 text-left whitespace-nowrap border-l border-slate-700/60">Fecha venta</th>
-                              <th className="px-4 py-3 text-right whitespace-nowrap">Venta (USD)</th>
-                              <th className="px-4 py-3 text-left whitespace-nowrap">Moneda</th>
-                              <th className="px-4 py-3 text-center whitespace-nowrap border-l border-slate-700/60">Estado</th>
-                              <th className="px-4 py-3 text-center whitespace-nowrap">Acción</th>
+                              {sortHeader('date', 'Fecha/Hora')}
+                              {sortHeader('origin', 'Origen de fondos')}
+                              {sortHeader('destination', 'Cuenta destino')}
+                              {sortHeader('amount', 'Monto de cambio', 'text-right')}
+                              {sortHeader('percentage', 'Porcentaje', 'text-center')}
+                              {sortHeader('profit', 'Porcen. Ganancia', 'text-right')}
+                              <th className="px-3 py-3 text-center whitespace-nowrap">Acciones</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-800 text-slate-300">
-                            {rows.length === 0 ? (
-                              <tr><td colSpan="8" className="px-4 py-10 text-center text-slate-400">No hay movimientos físicos registrados.</td></tr>
-                            ) : rows.map((row, idx) => (
-                              <tr key={row.compra?.id || row.venta?.id || idx} className="hover:bg-slate-800/40 transition-colors">
-                                <td className="px-4 py-3 whitespace-nowrap text-slate-300">{row.compra?.date || '—'}</td>
-                                <td className="px-4 py-3 whitespace-nowrap text-right font-semibold tabular-nums text-rose-400">{row.compra ? `$${Number(row.compra.amountUSD || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : <span className="text-slate-500">—</span>}</td>
-                                <td className="px-4 py-3 whitespace-nowrap text-slate-300">{row.compra?.metadata?.currency || row.compra?.bankOrigin || <span className="text-slate-500">—</span>}</td>
-                                <td className="px-4 py-3 whitespace-nowrap text-slate-300 border-l border-slate-800">{row.venta?.date || '—'}</td>
-                                <td className="px-4 py-3 whitespace-nowrap text-right font-semibold tabular-nums text-emerald-400">{row.venta ? `$${Number(row.venta.amountUSD || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : <span className="text-slate-500">—</span>}</td>
-                                <td className="px-4 py-3 whitespace-nowrap text-slate-300">{row.venta?.metadata?.currency || row.venta?.bankOrigin || <span className="text-slate-500">—</span>}</td>
-                                <td className="px-4 py-3 whitespace-nowrap text-center border-l border-slate-800">
-                                  <span className={`inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-bold ${row.compra && row.venta ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'}`}>
-                                    {row.compra && row.venta ? 'Par completo' : 'Pendiente'}
+                            {changeTxs.length === 0 ? (
+                              <tr><td colSpan="7" className="px-3 py-10 text-center text-slate-400">No hay cambios registrados con los filtros aplicados.</td></tr>
+                            ) : changeTxs.map((tx) => (
+                              <tr key={tx.id} className="hover:bg-slate-800/40 transition-colors">
+                                <td className="px-3 py-2.5 whitespace-nowrap text-slate-300">{formatChangeDate(tx)}</td>
+                                <td className="px-3 py-2.5 whitespace-nowrap">
+                                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-2 py-1 font-semibold text-emerald-300">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
+                                    {tx.metadata?.originFunds || tx.bankOrigin || '—'}
                                   </span>
                                 </td>
-                                <td className="px-4 py-3 text-center whitespace-nowrap">
+                                <td className="px-3 py-2.5 whitespace-nowrap">
+                                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/20 bg-sky-500/10 px-2 py-1 font-semibold text-sky-300">
+                                    <ArrowLeftRight className="h-3 w-3 text-sky-400" aria-hidden="true" />
+                                    {tx.metadata?.destinationAccount || tx.bankDestination || '—'}
+                                  </span>
+                                </td>
+                                <td className="px-3 py-2.5 whitespace-nowrap text-right font-semibold tabular-nums text-slate-200">
+                                  ${Number(tx.amountUSD || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </td>
+                                <td className="px-3 py-2.5 whitespace-nowrap text-center">
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-sky-500/10 border border-sky-500/20 text-sky-300 font-bold">
+                                    {Number(tx.metadata?.percentage || 0)}%
+                                  </span>
+                                </td>
+                                <td className="px-3 py-2.5 whitespace-nowrap text-right">
+                                  <div className="font-semibold tabular-nums text-emerald-400">+${changeProfit(tx).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                                  <div className="text-[10px] text-slate-400 tabular-nums">Total ${changeTotal(tx).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                                </td>
+                                <td className="px-3 py-2.5 text-center whitespace-nowrap">
                                   <button
                                     type="button"
-                                    onClick={() => handleDeletePhysicalRow(row)}
-                                    title="Eliminar fila"
-                                    aria-label="Eliminar fila de historial de cambios"
-                                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+                                    onClick={() => handleDeleteChange(tx.id)}
+                                    disabled={changeDeletingId === tx.id}
+                                    title="Eliminar cambio"
+                                    aria-label="Eliminar registro de cambio"
+                                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
                                   >
-                                    <Trash2 className="w-4 h-4" />
+                                    {changeDeletingId === tx.id ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
                                   </button>
                                 </td>
                               </tr>
@@ -8857,7 +9102,7 @@ export default function CrediFluxApp() {
                   costPrice: effectiveCostPrice,
                   stock: fd.get('stock'),
                   isCash: productFormIsCash,
-                  isActive: productFormIsActive,
+                  isActive: true,
                   installmentRates,
                   ...paymentSchedule,
                   metadata: {
@@ -8956,13 +9201,6 @@ export default function CrediFluxApp() {
                 )}
               </div>
 
-              <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3 py-2.5">
-                <p className="text-xs text-emerald-400/90 leading-relaxed">
-                  Configura el <span className="font-semibold">porcentaje de interés por cuotas (2 a 6)</span>; el{' '}
-                  <span className="font-semibold">precio de venta final</span> se calcula en tiempo real según el costo base.
-                </p>
-              </div>
-
               {productFormIsCash ? (
                 <div className="rounded-xl border border-sky-500/20 bg-sky-500/5 px-3 py-2.5 text-[11px] text-sky-300/90 leading-relaxed">
                   El dinero en efectivo <span className="font-semibold">no usa inventario</span>: no se valida ni se descuenta stock.
@@ -9013,23 +9251,6 @@ export default function CrediFluxApp() {
                   })}
                 </div>
               </div>
-
-              <label className="flex items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-3 py-2 text-slate-200 cursor-pointer">
-                <span>
-                  <span className="block font-semibold">Disponibilidad</span>
-                  <span className="block text-[11px] text-slate-400">
-                    Activo: visible y disponible para nuevas solicitudes · Inactivo: oculto del formulario público
-                  </span>
-                </span>
-                <input
-                  type="checkbox"
-                  role="switch"
-                  name="isActive"
-                  checked={productFormIsActive}
-                  onChange={(e) => setProductFormIsActive(e.target.checked)}
-                  className="h-5 w-5 shrink-0 accent-emerald-500 rounded"
-                />
-              </label>
 
               <div className="rounded-xl border border-slate-700/80 bg-slate-900/40 p-3 space-y-2">
                 <p className="text-[11px] font-bold uppercase tracking-wide text-slate-300">
@@ -9597,11 +9818,11 @@ export default function CrediFluxApp() {
             <div className={`flex items-center justify-between pb-3 border-b ${settingsModalBorderCls}`}>
               <div>
                 <h3 className="text-base font-semibold text-slate-200">
-                  {manualRecord.mode === 'edit' ? 'Editar registro manual' : 'Registro manual'}
+                  {manualRecord.mode === 'edit' ? 'Editar registro P2P' : 'Registro manual'}
                 </h3>
                 <p className="text-xs text-slate-400 mt-1">
                   {manualRecord.mode === 'edit'
-                    ? 'Modifica los datos del registro. El monto USD se recalcula con la tasa BCV vigente.'
+                    ? 'Corrige la tasa real de la operación y la comisión para que la ganancia WAC cuadre. El monto USD se recalcula con la tasa BCV vigente.'
                     : 'La fecha se asigna automáticamente y el monto USD se calcula con la tasa BCV vigente.'}
                 </p>
               </div>
@@ -9694,6 +9915,35 @@ export default function CrediFluxApp() {
                 />
               </div>
 
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className={settingsLabelCls}>Tasa operación (Bs/USDT)</label>
+                  <input
+                    type="number"
+                    min="0.0001"
+                    step="0.01"
+                    inputMode="decimal"
+                    placeholder="Ej. 52.00"
+                    value={manualRecord.operationRate}
+                    onChange={(e) => setManualRecord(prev => ({ ...prev, operationRate: e.target.value }))}
+                    className={`${settingsInputCls} font-mono`}
+                  />
+                </div>
+                <div>
+                  <label className={settingsLabelCls}>Comisión (Bs)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    inputMode="decimal"
+                    placeholder="0.00"
+                    value={manualRecord.feeBs}
+                    onChange={(e) => setManualRecord(prev => ({ ...prev, feeBs: e.target.value }))}
+                    className={`${settingsInputCls} font-mono`}
+                  />
+                </div>
+              </div>
+
               <div className="rounded-xl border border-slate-700/60 bg-slate-800/40 p-3 space-y-1">
                 {manualRecord.mode === 'create' && (
                   <p className="text-xs text-slate-400">
@@ -9714,6 +9964,13 @@ export default function CrediFluxApp() {
                       : '—'}
                   </span>
                 </p>
+                {Number(manualRecord.operationRate) > 0 && manualAmountBsNumber > 0 && (
+                  <p className="text-xs text-slate-400">
+                    Cantidad estimada: <span className="text-emerald-400 font-semibold">
+                      {(manualAmountBsNumber / Number(manualRecord.operationRate)).toLocaleString('en-US', { maximumFractionDigits: 4 })} USDT
+                    </span>
+                  </p>
+                )}
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-2">

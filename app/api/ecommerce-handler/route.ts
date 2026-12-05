@@ -23,7 +23,7 @@ function withBancoEmisor(ocr: any) {
 
 export async function GET(request: Request) {
   try {
-    const db = await getPartialStateForRequest(request, ['ecommerce']);
+    const db = await getPartialStateForRequest(request, ['ecommerce', 'exchangeRates']);
     normalizeDashboardState(db);
     const currentUser = getRequestUser(request, db);
     if (!currentUser) {
@@ -36,7 +36,10 @@ export async function GET(request: Request) {
     const resolvedReceiptUrls = await resolveUploadUrls(chronological.map((t: any) => t.receiptUrl));
     const { searchParams } = new URL(request.url);
 
-    return NextResponse.json(buildEcommerceBody(db, currentUser, resolvedReceiptUrls, searchParams));
+    return NextResponse.json({
+      ...buildEcommerceBody(db, currentUser, resolvedReceiptUrls, searchParams),
+      exchangeRates: Array.isArray(db.exchangeRates) ? db.exchangeRates : [],
+    });
   } catch (error) {
     console.error('Ecommerce GET error:', error);
     return NextResponse.json({ success: false, error: 'Error al obtener transacciones' }, { status: 500 });
@@ -119,8 +122,78 @@ export async function POST(request: Request) {
       });
     }
 
-    const manualRef = formData.get('reference');
+    // Cambio de fondos: movimiento con ganancia por porcentaje. Se guarda en
+    // ecommerce_transactions (metadata.channel='change') para no alterar el esquema.
+    const isChange = String(formData.get('change') || '') === 'true';
+    if (isChange) {
+      const CHANGE_FUNDS = ['USD Fiat', 'Zelle', 'Zinli', 'Wally', 'PayPal', 'Airtm', 'Bybit', 'Crypto Pay'];
+      const CHANGE_PERCENTAGES = [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5.5, 6.5];
+      const origin = String(formData.get('origin') || '').trim();
+      const destination = String(formData.get('destination') || '').trim();
+      const amountUSD = Number(Number(formData.get('amountUSD') || 0).toFixed(2));
+      const percentage = Number(formData.get('percentage'));
+      const date = String(formData.get('date') || '').trim() || new Date().toISOString().split('T')[0];
+
+      if (!CHANGE_FUNDS.includes(origin)) {
+        return NextResponse.json({ success: false, error: 'Selecciona un origen de fondos válido.', code: 'INVALID_CHANGE_ORIGIN' }, { status: 400 });
+      }
+      if (!CHANGE_FUNDS.includes(destination)) {
+        return NextResponse.json({ success: false, error: 'Selecciona una cuenta destino válida.', code: 'INVALID_CHANGE_DESTINATION' }, { status: 400 });
+      }
+      if (!Number.isFinite(amountUSD) || amountUSD <= 0) {
+        return NextResponse.json({ success: false, error: 'El monto de cambio debe ser mayor a cero.', code: 'INVALID_CHANGE_AMOUNT' }, { status: 400 });
+      }
+      if (!CHANGE_PERCENTAGES.includes(percentage)) {
+        return NextResponse.json({ success: false, error: 'Selecciona un porcentaje válido.', code: 'INVALID_CHANGE_PERCENTAGE' }, { status: 400 });
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        return NextResponse.json({ success: false, error: 'La fecha debe tener formato YYYY-MM-DD.', code: 'INVALID_DATE' }, { status: 400 });
+      }
+
+      const profitUsd = Number(((amountUSD * percentage) / 100).toFixed(2));
+      const totalUsd = Number((amountUSD + profitUsd).toFixed(2));
+      const newTransaction = {
+        id: 'chg_' + Date.now(),
+        userId: currentUser.id,
+        type: 'venta',
+        date,
+        bankOrigin: origin,
+        bankDestination: destination,
+        reference: `CHG-${Date.now().toString().slice(-8)}`,
+        amountBs: 0,
+        amountUSD,
+        bcvRate: 0,
+        receiptUrl: null,
+        manual: true,
+        rawOcr: null,
+        ocrProvider: 'Cambio',
+        metadata: {
+          channel: 'change',
+          originFunds: origin,
+          destinationAccount: destination,
+          percentage,
+          profitUsd,
+          totalUsd,
+        },
+        createdAt: new Date().toISOString(),
+      };
+
+      if (!db.ecommerce) db.ecommerce = [];
+      db.ecommerce.push(newTransaction);
+      const saved = await saveStateForRequest(request, db);
+      if (!saved) {
+        return NextResponse.json({ success: false, error: 'No se pudo guardar el cambio en la base de datos.' }, { status: 500 });
+      }
+      return NextResponse.json({
+        success: true,
+        message: 'Cambio registrado exitosamente',
+        transaction: newTransaction,
+        persistence: persistenceInfo(),
+      });
+    }
+
     const manualDate = formData.get('date');
+    const manualRef = formData.get('reference');
     const isManual = String(formData.get('manual') || '') === 'true';
     const manualBankOrigin = String(formData.get('bankOrigin') || '').trim();
     const manualReference = String(formData.get('reference') || '').trim();
@@ -272,6 +345,35 @@ export async function POST(request: Request) {
     // Monto en USD: estrictamente 2 decimales (misma lógica para OCR y registro manual)
     const amountUSD = bcvRate > 0 ? Number((amountBs / bcvRate).toFixed(2)) : 0;
 
+    // Datos para el Costo Promedio Ponderado (WAC): tasa real de la operación,
+    // cantidad movida y comisión explícita. Son opcionales para no romper el
+    // flujo OCR existente.
+    const operationRateFieldRaw = formData.get('operationRate');
+    const operationRateField = operationRateFieldRaw == null ? '' : String(operationRateFieldRaw).trim();
+    const operationRateRaw = operationRateField === '' ? 0 : Number(operationRateField);
+    if (!Number.isFinite(operationRateRaw) || operationRateRaw < 0) {
+      return NextResponse.json({ success: false, error: 'La tasa de la operación debe ser un número mayor a cero.', code: 'INVALID_OPERATION_RATE' }, { status: 400 });
+    }
+    const feeBsFieldRaw = formData.get('feeBs');
+    const feeBsField = feeBsFieldRaw == null ? '' : String(feeBsFieldRaw).trim();
+    const feeBsRaw = feeBsField === '' ? 0 : Number(feeBsField);
+    if (!Number.isFinite(feeBsRaw) || feeBsRaw < 0) {
+      return NextResponse.json({ success: false, error: 'La comisión debe ser un número mayor o igual a cero.', code: 'INVALID_FEE' }, { status: 400 });
+    }
+    // Tasa P2P promedio del sistema al momento del registro (snapshot).
+    // Se usa como tasa de operación por defecto cuando el operador no la indica,
+    // para que el WAC refleje el spread real P2P (compra/vende a tasa P2P, no BCV).
+    const latestP2PRate = (Array.isArray(db.exchangeRates) ? db.exchangeRates : [])
+      .filter((r: any) => r?.source === 'binance_p2p' && Number(r?.rate) > 0)
+      .sort((a: any, b: any) => new Date(b.fetchedAt || b.createdAt || 0).getTime() - new Date(a.fetchedAt || a.createdAt || 0).getTime())[0];
+    const p2pSnapshotRate = Number(latestP2PRate?.rate) > 0 ? Number(Number(latestP2PRate.rate).toFixed(4)) : 0;
+
+    const operationRate = operationRateRaw > 0
+      ? Number(operationRateRaw.toFixed(4))
+      : (p2pSnapshotRate > 0 ? p2pSnapshotRate : 0);
+    const feeBs = feeBsRaw > 0 ? Number(feeBsRaw.toFixed(2)) : 0;
+    const quantityUsd = operationRate > 0 ? Number((amountBs / operationRate).toFixed(6)) : amountUSD;
+
     const bancoEmisor = isManual
       ? (manualBankOrigin || 'Desconocido')
       : (ocrData.bancoOrigen || 'Desconocido');
@@ -296,6 +398,11 @@ export async function POST(request: Request) {
       manual: isManual,
       rawOcr: ocrResult ? ocrResult.data : null,
       ocrProvider: ocrResult ? ocrResult.provider : 'Manual',
+      metadata: {
+        wallet: 'USDT',
+        ...(operationRate > 0 ? { operationRate, quantityUsd } : {}),
+        ...(feeBs > 0 ? { feeBs } : {}),
+      },
       createdAt: new Date().toISOString()
     };
 
@@ -330,8 +437,9 @@ export async function POST(request: Request) {
   }
 }
 
-// Edición exclusiva de registros creados manualmente (sin comprobante OCR).
-// Recalcula amountUSD con la tasa BCV vigente; los totales se derivan en GET.
+// Edición de registros P2P (manuales u OCR). Permite corregir la tasa real de
+// la operación y la comisión para que el cálculo WAC cuadre. Recalcula
+// amountUSD con la tasa BCV vigente; los totales se derivan en GET.
 export async function PATCH(request: Request) {
   try {
     const db = await getStateForRequest(request);
@@ -357,12 +465,13 @@ export async function PATCH(request: Request) {
     if (!canAccessRecord(user, existing)) {
       return NextResponse.json({ success: false, error: 'No autorizado para editar esta transacción' }, { status: 403 });
     }
-    // Los registros provenientes de OCR no se editan desde este flujo.
-    if (existing.manual !== true && existing.ocrProvider !== 'Manual') {
+    // Físicos y cambios se gestionan desde sus propios flujos; el resto
+    // (manuales y OCR) se puede editar para corregir tasa/comisión.
+    if (existing.metadata?.channel === 'physical' || existing.metadata?.channel === 'change' || existing.ocrProvider === 'Fisico') {
       return NextResponse.json({
         success: false,
-        error: 'Solo los registros manuales pueden ser editados.',
-        code: 'NOT_MANUAL_RECORD'
+        error: 'Los movimientos físicos y de cambio se editan desde su propio historial.',
+        code: 'NOT_EDITABLE_RECORD'
       }, { status: 403 });
     }
 
@@ -405,6 +514,33 @@ export async function PATCH(request: Request) {
     }
     const amountUSD = Number((amountBs / bcvRate).toFixed(2));
 
+    const existingMeta = existing.metadata && typeof existing.metadata === 'object' ? existing.metadata : {};
+    const operationRateRaw = payload.operationRate == null || String(payload.operationRate).trim() === ''
+      ? Number(existingMeta.operationRate) || 0
+      : Number(payload.operationRate);
+    if (!Number.isFinite(operationRateRaw) || operationRateRaw < 0) {
+      return NextResponse.json({ success: false, error: 'La tasa de la operación debe ser un número mayor a cero.', code: 'INVALID_OPERATION_RATE' }, { status: 400 });
+    }
+    const feeBsRaw = payload.feeBs == null || String(payload.feeBs).trim() === ''
+      ? Number(existingMeta.feeBs) || 0
+      : Number(payload.feeBs);
+    if (!Number.isFinite(feeBsRaw) || feeBsRaw < 0) {
+      return NextResponse.json({ success: false, error: 'La comisión debe ser un número mayor o igual a cero.', code: 'INVALID_FEE' }, { status: 400 });
+    }
+    // Tasa P2P promedio del sistema al momento del registro (snapshot).
+    // Se usa como tasa de operación por defecto cuando el operador no la indica,
+    // para que el WAC refleje el spread real P2P (compra/vende a tasa P2P, no BCV).
+    const latestP2PRate = (Array.isArray(db.exchangeRates) ? db.exchangeRates : [])
+      .filter((r: any) => r?.source === 'binance_p2p' && Number(r?.rate) > 0)
+      .sort((a: any, b: any) => new Date(b.fetchedAt || b.createdAt || 0).getTime() - new Date(a.fetchedAt || a.createdAt || 0).getTime())[0];
+    const p2pSnapshotRate = Number(latestP2PRate?.rate) > 0 ? Number(Number(latestP2PRate.rate).toFixed(4)) : 0;
+
+    const operationRate = operationRateRaw > 0
+      ? Number(operationRateRaw.toFixed(4))
+      : (p2pSnapshotRate > 0 ? p2pSnapshotRate : 0);
+    const feeBs = feeBsRaw > 0 ? Number(feeBsRaw.toFixed(2)) : 0;
+    const quantityUsd = operationRate > 0 ? Number((amountBs / operationRate).toFixed(6)) : amountUSD;
+
     Object.assign(existing, {
       type,
       date,
@@ -413,7 +549,12 @@ export async function PATCH(request: Request) {
       amountBs,
       amountUSD,
       bcvRate,
-      manual: true,
+      metadata: {
+        ...(existing.metadata && typeof existing.metadata === 'object' ? existing.metadata : {}),
+        wallet: existing.metadata?.wallet || 'USDT',
+        ...(operationRate > 0 ? { operationRate, quantityUsd } : { operationRate: 0 }),
+        ...(feeBs > 0 ? { feeBs } : { feeBs: 0 }),
+      },
       updatedAt: new Date().toISOString()
     });
 
@@ -427,7 +568,7 @@ export async function PATCH(request: Request) {
 
     return NextResponse.json({
       success: true,
-      message: 'Registro manual actualizado exitosamente',
+      message: 'Registro actualizado exitosamente',
       transaction: {
         ...existing,
         receiptUrl: await resolveUploadUrl(existing.receiptUrl)
