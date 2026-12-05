@@ -66,6 +66,21 @@ describe('M-004: ocrEngine.js — funciones puras y configuración', () => {
       const inactive = [{ bankName: 'Banesco', keywords: ['banesco'], isActive: false }]
       expect(matchBankWithPatterns('Banesco', 'Otro banco', inactive)).toBe('Otro banco')
     })
+
+    it('empareja por código SUDEBAN cuando el comprobante no imprime el nombre del banco', () => {
+      const bdvPatterns = [{ bankName: 'Venezuela', keywords: ['venezuela'], isActive: true }]
+      const text = [
+        'Comprobante de operación',
+        'Transferencias a terceros',
+        '46.050,60 Bs',
+        'Operación: 059137179660',
+        'Origen: 0102****0981',
+        'Destino: 0102****6057',
+      ].join('\n')
+
+      expect(matchBankWithPatterns(text, '', bdvPatterns)).toBe('Venezuela')
+      expect(matchBankWithPatterns(text, '', [])).toBe('Banco de Venezuela')
+    })
   })
 
   describe('matchBankByVisualSignature', () => {
@@ -152,6 +167,21 @@ describe('M-004: ocrEngine.js — funciones puras y configuración', () => {
         isActive: true,
       }]
       expect(structurePlainOcrText(text, patterns).referencia).toBe('987654321')
+    })
+
+    it('identifica Banco de Venezuela por el código de cuenta de origen', () => {
+      const text = [
+        'Comprobante de operación',
+        'Transferencias a terceros',
+        '46.050,60 Bs',
+        'Fecha: 03/12/2026',
+        'Operación: 059137179660',
+        'Origen: 0102****0981',
+        'Destino: 0102****6057',
+      ].join('\n')
+      const patterns = [{ bankName: 'Venezuela', keywords: ['venezuela'], isActive: true }]
+      const result = structurePlainOcrText(text, patterns)
+      expect(result.bancoOrigen).toBe('Venezuela')
     })
   })
 

@@ -3,9 +3,9 @@
 > Reglas completas: `AGENTS.md` → "Checkpoint de ejecución". Archivo conciso; sin logs.
 
 ## Estado actual
-- **ID / tarea:** `CREDIFLUX-PRODUCT-PAYMENT-DATE` (campo Fecha de pago dinámico en Registro de Productos)
-- **Actualizado:** 2026-12-02T19:15:00-04:00 · **Modelo/agente:** GPT-5.4 mini (opencode)
-- **Estado general:** `completado` (sync repo/GitHub/Supabase/Vercel solicitado)
+- **ID / tarea:** `CREDIFLUX-ECOM-KPI-P2P-CAMBIOS` (renombre de KPIs y nuevo total combinado)
+- **Actualizado:** 2026-12-04T21:00:00-04:00 · **Modelo/agente:** DeepSeek V4.1 Flash (opencode)
+- **Estado general:** `completado`
 
 ## Plan (pasos atómicos)
 | # | Paso | Estado | Artefacto / resultado |
@@ -47,6 +47,9 @@
 | 35 | Historial Cambios: eliminar fila | completado | `app/page.jsx`: agregado botón eliminar por fila en Historial Cambios; elimina registros físicos de compra/venta de la fila vía DELETE `/api/ecommerce`, luego refresca datos para recalcular KPIs. tsc OK |
 | 36 | Historial Cambios: filtros día/mes/año | completado | `app/page.jsx`: estado `physicalHistoryPeriod/Date` y controles de filtro en modal Historial Cambios; filtra movimientos físicos por período antes de emparejar filas. tsc OK |
 | 37 | Dashboard: CAMBIOS excluidos de egresos/ingresos/ganancias netas, incluidos en Rendimiento | completado | `modules/dashboard/metrics.ts`: filtra ecom físicos aparte; egresos/ingresos/gananciaEcom usan solo ecom no físico; expone `cambiosEcomUsd/Bs` y `rendimientoUsd/Bs` (totalGanancias + cambios); ROI usa rendimiento. `app/page.jsx`: Rendimiento/Ganancias muestra `rendimientoUsd`. tsc + metrics tests OK |
+| 38 | E-commerce: Banco emisor desconocido en comprobantes BDV sin nombre de banco | completado | Causa: Tesseract leyó solo `Origen: 0102****0981`; el patrón (`Venezuela`) no aparecía en el texto. `server/services/ocr.js`: `VENEZUELAN_BANK_CODES` + `detectBankByVenezuelanCode` (prioriza Origen) integrado en `matchBankWithPatterns`; 2 tests nuevos. 2 filas históricas de Supabase corregidas a `Venezuela`. ocr + ecommerce-handler tests OK (28) |
+| 39 | E-commerce: fechas de registros nocturnos adelantadas un día (UTC vs local) | completado | Causa doble: defaults con `toISOString()` (UTC; en Caracas tras 20:00 ya es mañana) y el campo `date` del formulario OCR siempre vencía a la fecha del comprobante. `shared/lib/local-date.js` (`toLocalIsoDate`/`todayLocalIso`) + test; `app/page.jsx`: defaults de OCR/manual/físicos en fecha local y `dateTouched` para enviar `date` solo si el operador lo cambia. Backfill Supabase: 9 registros corregidos (fecha impresa o día local de creación). tsc + 36 tests OK |
+| 40 | E-commerce: renombrar KPIs y crear Ganancia P2P + Cambios | completado | `app/page.jsx` (módulo Cálculos): "Ganancia Neta" → "Ganancia P2P", "Cambios" → "Ganancia Cambios"; nueva tarjeta "Ganancia P2P + Cambios" = `calcGananciasUSD + calcCambiosUSD`, grid xl a 5 columnas; textos auxiliares actualizados. tsc + app/page tests OK |
 
 ## Decisiones clave y contexto
 - Frecuencia opcional (backward-compatible); si se elige, los días son obligatorios. Frecuencia vacía limpia la programación.
@@ -56,4 +59,4 @@
 - Ediciones que omiten los campos preservan la programación previa.
 
 ## Próximo paso inmediato (Next Action)
-- Ninguno. Sync 2026-12-02: tests/tsc OK, commit+push a `origin/main`, migración Supabase `20261202000100` ya aplicada en remoto; Vercel desplegará desde GitHub. Opcional: exponer programación de pago en formulario público/catálogo o autogenerar vencimientos.
+- Ninguno. Desplegar `app/page.jsx` en Vercel para ver los KPIs renombrados y el nuevo total combinado.

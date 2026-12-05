@@ -38,6 +38,7 @@ import {
   validatePaymentSchedule,
 } from '@/modules/products/payment-schedule';
 import { fmtUsd, fmtBs } from '@/shared/lib/format.js';
+import { todayLocalIso } from '@/shared/lib/local-date.js';
 import { formatDni, formatPhone } from '@/shared/lib/contact-masks.js';
 import { resolveApprovedClient } from '@/shared/lib/client-preselection.js';
 import { computeVisualSignature } from '@/shared/lib/visual-signature-client.js';
@@ -109,7 +110,7 @@ const createEmptyManualRecord = () => ({
   bankOrigin: '',
   reference: '',
   amountBs: '',
-  date: new Date().toISOString().split('T')[0]
+  date: todayLocalIso()
 });
 
 /** Imagen de patrón con sustitución automática si la URL falla o expira. */
@@ -406,7 +407,8 @@ export default function CrediFluxApp() {
   // E-Commerce OCR Upload Form State
   const [ocrForm, setOcrForm] = useState({
     type: 'venta_usdt',
-    date: new Date().toISOString().split('T')[0],
+    date: todayLocalIso(),
+    dateTouched: false,
     file: null,
     filePreview: null,
     processing: false,
@@ -1779,7 +1781,9 @@ export default function CrediFluxApp() {
       if (dolarRates?.oficial) {
         formData.append('bcvRate', dolarRates.oficial.toString());
       }
-      if (ocrForm.date) formData.append('date', ocrForm.date);
+      // La fecha del formulario sólo debe imponerse si el operador la cambió:
+      // de lo contrario manda la fecha impresa en el comprobante (OCR).
+      if (ocrForm.dateTouched && ocrForm.date) formData.append('date', ocrForm.date);
       if (ocrForm.file) {
         formData.append('receiptFile', ocrForm.file);
         const visualSignature = await computeVisualSignature(ocrForm.file);
@@ -1823,7 +1827,8 @@ export default function CrediFluxApp() {
         notify('¡Comprobante procesado y registrado con éxito!');
         setOcrForm({
           type: 'venta_usdt',
-          date: new Date().toISOString().split('T')[0],
+          date: todayLocalIso(),
+          dateTouched: false,
           file: null,
           filePreview: null,
           processing: false,
@@ -1870,7 +1875,7 @@ export default function CrediFluxApp() {
       bankOrigin: tx.bankOrigin || tx.bank || '',
       reference: tx.reference || '',
       amountBs: Number.isFinite(amountBsValue) ? String(Number(amountBsValue.toFixed(2))) : '',
-      date: String(tx.date || '').slice(0, 10) || new Date().toISOString().split('T')[0]
+      date: String(tx.date || '').slice(0, 10) || todayLocalIso()
     });
   };
 
@@ -1915,7 +1920,7 @@ export default function CrediFluxApp() {
       reference: manualRecord.reference.trim(),
       amountBs,
       bcvRate,
-      date: isEdit ? manualRecord.date : new Date().toISOString().split('T')[0]
+      date: isEdit ? manualRecord.date : todayLocalIso()
     };
 
     try {
@@ -2011,7 +2016,7 @@ export default function CrediFluxApp() {
       fd.append('type', kind === 'compra' ? 'compra_usdt' : 'venta_usdt');
       fd.append('amountUSD', String(amountUSD.toFixed(2)));
       fd.append('currency', currency);
-      fd.append('date', new Date().toISOString().split('T')[0]);
+      fd.append('date', todayLocalIso());
       const res = await fetch('/api/ecommerce', {
         method: 'POST',
         headers: { 'x-user-id': currentUser.id },
@@ -5220,6 +5225,10 @@ export default function CrediFluxApp() {
             return sum + (t.type === 'venta' ? usd : -usd);
           }, 0);
 
+          // Ganancia P2P + Cambios: suma de la ganancia P2P (ventas − compras)
+          // y la ganancia por cambios, ambas en USD.
+          const calcGananciaP2PCambiosUSD = calcGananciasUSD + calcCambiosUSD;
+
           return (
             <div className="space-y-8">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
@@ -5246,7 +5255,7 @@ export default function CrediFluxApp() {
                       Módulo de Cálculos & Resumen Financiero
                     </h3>
                     <p className="text-xs text-slate-400">
-                      Totales y balance expresados en Bolívares (Bs) y Dólares (USD). La Ganancia Neta se calcula como Ventas − Compras (sin descontar capital, que es patrimonio).
+                      Totales y balance expresados en Bolívares (Bs) y Dólares (USD). La Ganancia P2P se calcula como Ventas − Compras (sin descontar capital, que es patrimonio).
                     </p>
                   </div>
 
@@ -5322,7 +5331,7 @@ export default function CrediFluxApp() {
                 </div>
 
                 {/* Tarjetas de Resumen en Bs y USD */}
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-5">
                   {/* Compras */}
                   <div className="p-5 rounded-2xl bg-slate-800/50 border border-slate-700/60">
                     <div className="flex items-center justify-between text-rose-400 font-semibold text-xs uppercase tracking-wide mb-2">
@@ -5358,7 +5367,7 @@ export default function CrediFluxApp() {
                   {/* Ganancias */}
                   <div className={`p-5 rounded-2xl border ${calcGananciasBs >= 0 ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-rose-500/10 border-rose-500/30'}`}>
                     <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide mb-2">
-                      <span className={calcGananciasBs >= 0 ? 'text-emerald-400' : 'text-rose-400'}>Ganancia Neta</span>
+                      <span className={calcGananciasBs >= 0 ? 'text-emerald-400' : 'text-rose-400'}>Ganancia P2P</span>
                       <TrendingUp className={`w-4 h-4 ${calcGananciasBs >= 0 ? 'text-emerald-400' : 'text-rose-400'}`} />
                     </div>
                     <div className="space-y-1">
@@ -5374,7 +5383,7 @@ export default function CrediFluxApp() {
                   {/* Cambios (Movimientos físicos USD) */}
                   <div className={`p-5 rounded-2xl border ${calcCambiosUSD >= 0 ? 'bg-sky-500/10 border-sky-500/30' : 'bg-rose-500/10 border-rose-500/30'}`}>
                     <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide mb-2">
-                      <span className={calcCambiosUSD >= 0 ? 'text-sky-400' : 'text-rose-400'}>Cambios</span>
+                      <span className={calcCambiosUSD >= 0 ? 'text-sky-400' : 'text-rose-400'}>Ganancia Cambios</span>
                       <ArrowLeftRight className={`w-4 h-4 ${calcCambiosUSD >= 0 ? 'text-sky-400' : 'text-rose-400'}`} />
                     </div>
                     <div className="space-y-1">
@@ -5383,6 +5392,22 @@ export default function CrediFluxApp() {
                       </div>
                       <div className="text-sm font-bold text-slate-400">
                         Registro de cambios <span className="text-xs font-normal text-slate-400">(USD)</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Ganancia P2P + Cambios (USD) */}
+                  <div className={`p-5 rounded-2xl border ${calcGananciaP2PCambiosUSD >= 0 ? 'bg-amber-500/10 border-amber-500/30' : 'bg-rose-500/10 border-rose-500/30'}`}>
+                    <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide mb-2">
+                      <span className={calcGananciaP2PCambiosUSD >= 0 ? 'text-amber-400' : 'text-rose-400'}>Ganancia P2P + Cambios</span>
+                      <Coins className={`w-4 h-4 ${calcGananciaP2PCambiosUSD >= 0 ? 'text-amber-400' : 'text-rose-400'}`} />
+                    </div>
+                    <div className="space-y-1">
+                      <div className={`text-2xl font-extrabold ${calcGananciaP2PCambiosUSD >= 0 ? 'text-amber-300' : 'text-rose-400'}`}>
+                        {calcGananciaP2PCambiosUSD >= 0 ? '+' : ''}${calcGananciaP2PCambiosUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-sm font-semibold">USD</span>
+                      </div>
+                      <div className="text-sm font-bold text-slate-400">
+                        P2P + cambios <span className="text-xs font-normal text-slate-400">(USD)</span>
                       </div>
                     </div>
                   </div>
@@ -5489,7 +5514,7 @@ export default function CrediFluxApp() {
                           id="ocr-date"
                           type="date"
                           value={ocrForm.date}
-                          onChange={(e) => setOcrForm({ ...ocrForm, date: e.target.value })}
+                          onChange={(e) => setOcrForm({ ...ocrForm, date: e.target.value, dateTouched: true })}
                           className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-2"
                         />
                       </div>
@@ -5819,7 +5844,7 @@ export default function CrediFluxApp() {
                         <h3 className="font-bold text-base text-slate-200">Historial Cambios</h3>
                         <div className="flex flex-wrap items-center gap-2">
                           <div className="flex shrink-0 bg-slate-800 p-1 rounded-2xl border border-slate-700">
-                            <button type="button" onClick={() => { setPhysicalHistoryPeriod('day'); setPhysicalHistoryDate(new Date().toISOString().split('T')[0]); }} className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold transition-all ${physicalHistoryPeriod === 'day' ? 'bg-emerald-500 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'}`}>Día</button>
+                            <button type="button" onClick={() => { setPhysicalHistoryPeriod('day'); setPhysicalHistoryDate(todayLocalIso()); }} className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold transition-all ${physicalHistoryPeriod === 'day' ? 'bg-emerald-500 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'}`}>Día</button>
                             <button type="button" onClick={() => { setPhysicalHistoryPeriod('month'); setPhysicalHistoryDate(new Date().toISOString().slice(0, 7)); }} className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold transition-all ${physicalHistoryPeriod === 'month' ? 'bg-emerald-500 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'}`}>Mes</button>
                             <button type="button" onClick={() => { setPhysicalHistoryPeriod('year'); setPhysicalHistoryDate(new Date().getFullYear().toString()); }} className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold transition-all ${physicalHistoryPeriod === 'year' ? 'bg-emerald-500 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'}`}>Año</button>
                           </div>

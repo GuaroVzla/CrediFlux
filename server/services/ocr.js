@@ -477,15 +477,78 @@ function getActiveRecognitionPatterns(patterns) {
 }
 
 /**
+ * Códigos bancarios venezolanos (SUDEBAN). Muchos comprobantes —sobre todo los
+ * de BDV— no imprimen el nombre del banco: solo el código de la cuenta
+ * (`Origen: 0102****0981`). Sin este mapa el patrón no tiene texto con qué
+ * compararse y el registro queda como "Desconocido".
+ */
+export const VENEZUELAN_BANK_CODES = {
+  '0102': 'Banco de Venezuela',
+  '0104': 'Banco Venezolano de Crédito',
+  '0105': 'Mercantil',
+  '0108': 'BBVA Provincial',
+  '0114': 'Bancaribe',
+  '0115': 'Banco Exterior',
+  '0128': 'Banco Caroní',
+  '0134': 'Banesco',
+  '0137': 'Banco Sofitasa',
+  '0138': 'Banco Plaza',
+  '0146': 'Banco de la Gente Emprendedora',
+  '0151': 'Banco Fondo Común',
+  '0156': '100% Banco',
+  '0157': 'DelSur',
+  '0163': 'Banco del Tesoro',
+  '0166': 'Banco Agrícola de Venezuela',
+  '0168': 'Bancrecer',
+  '0169': 'Mi Banco',
+  '0171': 'Banco Activo',
+  '0172': 'Bancamiga',
+  '0174': 'Banplus',
+  '0175': 'Banco Bicentenario',
+  '0177': 'Banfanb',
+  '0191': 'Banco Nacional de Crédito',
+  '0601': 'Instituto Municipal de Crédito Popular',
+};
+
+/**
+ * Detecta el banco emisor por el código SUDEBAN impreso en el comprobante.
+ * Da prioridad al campo "Origen" para no confundirlo con el banco destino.
+ */
+export function detectBankByVenezuelanCode(rawText) {
+  const text = String(rawText || '');
+  if (!text) return '';
+
+  const originMatch = text.match(
+    /(?:cuenta\s*(?:de\s*)?origen|banco\s*(?:de\s*)?origen|origen)\s*[:=\-]?\s*(0[1-9]\d{2})\b/i
+  );
+  const originBank = originMatch ? VENEZUELAN_BANK_CODES[originMatch[1]] : '';
+  if (originBank) return originBank;
+
+  // Segundo intento: cualquier código SUDEBAN conocido en el texto.
+  const codePattern = /\b(0[1-9]\d{2})\b/g;
+  let match;
+  while ((match = codePattern.exec(text)) !== null) {
+    const bank = VENEZUELAN_BANK_CODES[match[1]];
+    if (bank) return bank;
+  }
+
+  return '';
+}
+
+/**
  * Valida o empareja el banco emisor contra los patrones registrados por el Administrador
  */
 export function matchBankWithPatterns(detectedText, detectedBank, patterns = []) {
   const activePatterns = getActiveRecognitionPatterns(patterns);
+  const codeBank = detectBankByVenezuelanCode(detectedText);
   if (activePatterns.length === 0) {
-    return detectedBank || 'Desconocido';
+    return detectedBank || codeBank || 'Desconocido';
   }
 
-  const searchHaystack = `${detectedText || ''} ${detectedBank || ''}`.toLowerCase();
+  // El código SUDEBAN se agrega al texto de búsqueda para que el patrón
+  // registrado (p. ej. "Venezuela") pueda coincidir aunque el comprobante no
+  // mencione el nombre del banco.
+  const searchHaystack = `${detectedText || ''} ${detectedBank || ''} ${codeBank || ''}`.toLowerCase();
 
   for (const pat of activePatterns) {
     const bankNameLower = (pat.bankName || '').toLowerCase();
@@ -501,7 +564,7 @@ export function matchBankWithPatterns(detectedText, detectedBank, patterns = [])
     }
   }
 
-  return detectedBank || 'Desconocido';
+  return detectedBank || codeBank || 'Desconocido';
 }
 
 /**
