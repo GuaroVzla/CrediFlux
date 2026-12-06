@@ -126,8 +126,8 @@ export async function POST(request: Request) {
     // ecommerce_transactions (metadata.channel='change') para no alterar el esquema.
     const isChange = String(formData.get('change') || '') === 'true';
     if (isChange) {
-      const CHANGE_FUNDS = ['USD Fiat', 'Zelle', 'Zinli', 'Wally', 'PayPal', 'Airtm', 'Bybit', 'Crypto Pay'];
-      const CHANGE_PERCENTAGES = [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5.5, 6.5];
+      const CHANGE_FUNDS = ['USD Fiat', 'USDT', 'Zelle', 'Zinli', 'Wally', 'PayPal', 'Airtm', 'Bybit', 'Crypto Pay'];
+      const CHANGE_PERCENTAGES = [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5];
       const origin = String(formData.get('origin') || '').trim();
       const destination = String(formData.get('destination') || '').trim();
       const amountUSD = Number(Number(formData.get('amountUSD') || 0).toFixed(2));
@@ -192,10 +192,58 @@ export async function POST(request: Request) {
       });
     }
 
+    // Capital P2P: fondo de trabajo registrado sin comprobante. Se guarda en
+    // ecommerce_transactions (metadata.channel='capital_p2p') para no alterar
+    // el esquema; el KPI Capital P2P suma estos montos.
+    const isCapitalP2P = String(formData.get('capitalP2P') || '').trim() === 'true';
+    if (isCapitalP2P) {
+      const amountUSD = Number(Number(formData.get('amountUSD') || 0).toFixed(2));
+      const date = String(formData.get('date') || '').trim() || new Date().toISOString().split('T')[0];
+      const note = String(formData.get('note') || '').trim().slice(0, 200);
+
+      if (!Number.isFinite(amountUSD) || amountUSD <= 0) {
+        return NextResponse.json({ success: false, error: 'El monto de capital debe ser mayor a cero.', code: 'INVALID_CAPITAL_AMOUNT' }, { status: 400 });
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        return NextResponse.json({ success: false, error: 'La fecha debe tener formato YYYY-MM-DD.', code: 'INVALID_DATE' }, { status: 400 });
+      }
+
+      const newTransaction = {
+        id: 'cap_' + Date.now(),
+        userId: currentUser.id,
+        type: 'venta',
+        date,
+        bankOrigin: 'Capital P2P',
+        bankDestination: '',
+        reference: `CAP-${Date.now().toString().slice(-8)}`,
+        amountBs: 0,
+        amountUSD,
+        bcvRate: 0,
+        receiptUrl: null,
+        manual: true,
+        rawOcr: null,
+        ocrProvider: 'Capital P2P',
+        metadata: { channel: 'capital_p2p', note },
+        createdAt: new Date().toISOString(),
+      };
+
+      if (!db.ecommerce) db.ecommerce = [];
+      db.ecommerce.push(newTransaction);
+      const saved = await saveStateForRequest(request, db);
+      if (!saved) {
+        return NextResponse.json({ success: false, error: 'No se pudo guardar el capital P2P en la base de datos.' }, { status: 500 });
+      }
+      return NextResponse.json({
+        success: true,
+        message: 'Capital P2P registrado exitosamente',
+        transaction: newTransaction,
+        persistence: persistenceInfo(),
+      });
+    }
+
     const manualDate = formData.get('date');
     const manualRef = formData.get('reference');
-    const isManual = String(formData.get('manual') || '') === 'true';
-    const manualBankOrigin = String(formData.get('bankOrigin') || '').trim();
+    const isManual = String(formData.get('manual') || '') === 'true';    const manualBankOrigin = String(formData.get('bankOrigin') || '').trim();
     const manualReference = String(formData.get('reference') || '').trim();
     const file = formData.get('receiptFile');
     const visualSignature = parseVisualSignature(formData.get('visualSignature'));
@@ -342,12 +390,42 @@ export async function POST(request: Request) {
       }, { status: 422 });
     }
 
-    // Monto en USD: estrictamente 2 decimales (misma lógica para OCR y registro manual)
-    const amountUSD = bcvRate > 0 ? Number((amountBs / bcvRate).toFixed(2)) : 0;
+    // Origen del comprobante detectado por el OCR: 'banco' (VES) | 'binance' (USDT).
+    const receiptSource = String(ocrData.origenComprobante || 'desconocido').trim().toLowerCase();
+    const isBankCapture = receiptSource === 'banco';
+
+    // Monto USD declarado por el operador. En transferencias bancarias es
+    // obligatorio porque define la Tasa P2P; en Binance es opcional.
+    const amountUsdFieldRaw = formData.get('amountUsd');
+    const amountUsdField = amountUsdFieldRaw == null ? '' : String(amountUsdFieldRaw).trim();
+    const declaredAmountUsd = amountUsdField === '' ? 0 : Number(amountUsdField);
+    if (!Number.isFinite(declaredAmountUsd) || declaredAmountUsd < 0) {
+      return NextResponse.json({ success: false, error: 'El Monto USD debe ser un número mayor o igual a cero.', code: 'INVALID_AMOUNT_USD' }, { status: 400 });
+    }
+    if (!isManual && isBankCapture && declaredAmountUsd <= 0) {
+      return NextResponse.json({
+        success: false,
+        error: 'El comprobante es una transferencia bancaria: el Monto USD es obligatorio para calcular la Tasa P2P.',
+        code: 'AMOUNT_USD_REQUIRED',
+        ocr: withBancoEmisor(ocrResult)
+      }, { status: 422 });
+    }
+
+    // Monto en USDT visible en la captura de Binance (parte superior de la
+    // imagen). Se usa como Monto USD cuando el operador no lo escribe.
+    const ocrAmountUsdt = !isManual && receiptSource === 'binance'
+      ? Number(Number(ocrData.montoUsdt || 0).toFixed(2))
+      : 0;
+    const effectiveAmountUsd = declaredAmountUsd > 0 ? declaredAmountUsd : ocrAmountUsdt;
+
+    // Monto en USD: si el operador declaró el monto, prevalece; si es una
+    // captura de Binance, se toma la cantidad de USDT del comprobante; si no,
+    // se deriva del monto en Bs con la tasa BCV vigente.
+    const bcvAmountUSD = bcvRate > 0 ? Number((amountBs / bcvRate).toFixed(2)) : 0;
+    const amountUSD = effectiveAmountUsd > 0 ? Number(effectiveAmountUsd.toFixed(2)) : bcvAmountUSD;
 
     // Datos para el Costo Promedio Ponderado (WAC): tasa real de la operación,
-    // cantidad movida y comisión explícita. Son opcionales para no romper el
-    // flujo OCR existente.
+    // cantidad movida y comisión explícita.
     const operationRateFieldRaw = formData.get('operationRate');
     const operationRateField = operationRateFieldRaw == null ? '' : String(operationRateFieldRaw).trim();
     const operationRateRaw = operationRateField === '' ? 0 : Number(operationRateField);
@@ -368,11 +446,22 @@ export async function POST(request: Request) {
       .sort((a: any, b: any) => new Date(b.fetchedAt || b.createdAt || 0).getTime() - new Date(a.fetchedAt || a.createdAt || 0).getTime())[0];
     const p2pSnapshotRate = Number(latestP2PRate?.rate) > 0 ? Number(Number(latestP2PRate.rate).toFixed(4)) : 0;
 
-    const operationRate = operationRateRaw > 0
-      ? Number(operationRateRaw.toFixed(4))
-      : (p2pSnapshotRate > 0 ? p2pSnapshotRate : 0);
+    // En transferencias bancarias la Tasa P2P se deriva del monto en Bs y el
+    // Monto USD declarado (Bs / USD). En Binance se usa la cantidad de USDT del
+    // comprobante cuando está disponible; si no, la tasa explícita o el
+    // snapshot P2P del sistema.
+    const operationRate = isBankCapture && declaredAmountUsd > 0
+      ? Number((amountBs / declaredAmountUsd).toFixed(4))
+      : (operationRateRaw > 0
+        ? Number(operationRateRaw.toFixed(4))
+        : (ocrAmountUsdt > 0
+          ? Number((amountBs / ocrAmountUsdt).toFixed(4))
+          : (p2pSnapshotRate > 0 ? p2pSnapshotRate : 0)));
     const feeBs = feeBsRaw > 0 ? Number(feeBsRaw.toFixed(2)) : 0;
-    const quantityUsd = operationRate > 0 ? Number((amountBs / operationRate).toFixed(6)) : amountUSD;
+    const computedQuantityUsd = operationRate > 0 ? Number((amountBs / operationRate).toFixed(6)) : amountUSD;
+    const quantityUsd = effectiveAmountUsd > 0
+      ? Number(effectiveAmountUsd.toFixed(6))
+      : computedQuantityUsd;
 
     const bancoEmisor = isManual
       ? (manualBankOrigin || 'Desconocido')
@@ -381,6 +470,10 @@ export async function POST(request: Request) {
     const bankDestination = isManual ? 'Desconocido' : (ocrData.bancoDestino || 'Desconocido');
     const finalRef = manualRef || ocrData.referencia || ('REF-' + Date.now().toString().slice(-6));
     const finalDate = manualDate || ocrData.fecha || new Date().toISOString().split('T')[0];
+
+    const counterpartyAlias = !isManual && receiptSource === 'binance'
+      ? String(ocrData.counterpartyAlias || '').trim().slice(0, 60)
+      : '';
 
     const ownerId = currentUser.id;
     const newTransaction = {
@@ -400,7 +493,9 @@ export async function POST(request: Request) {
       ocrProvider: ocrResult ? ocrResult.provider : 'Manual',
       metadata: {
         wallet: 'USDT',
-        ...(operationRate > 0 ? { operationRate, quantityUsd } : {}),
+        ...(receiptSource !== 'desconocido' ? { receiptSource } : {}),
+        ...(counterpartyAlias ? { counterpartyAlias } : {}),
+        ...(operationRate > 0 ? { operationRate, quantityUsd } : (declaredAmountUsd > 0 ? { quantityUsd } : {})),
         ...(feeBs > 0 ? { feeBs } : {}),
       },
       createdAt: new Date().toISOString()
@@ -473,6 +568,41 @@ export async function PATCH(request: Request) {
         error: 'Los movimientos físicos y de cambio se editan desde su propio historial.',
         code: 'NOT_EDITABLE_RECORD'
       }, { status: 403 });
+    }
+
+    // Capital P2P: edición dedicada (monto/fecha/nota). No usa Bs ni tasa BCV.
+    const isCapitalP2PEdit = String(payload?.capitalP2P || '') === 'true'
+      || existing.metadata?.channel === 'capital_p2p';
+    if (isCapitalP2PEdit) {
+      const amountUSD = Number(Number(payload?.amountUSD ?? existing.amountUSD ?? 0).toFixed(2));
+      const date = String(payload?.date || existing.date || '').trim();
+      const note = String(payload?.note ?? existing.metadata?.note ?? '').trim().slice(0, 200);
+      if (!Number.isFinite(amountUSD) || amountUSD <= 0) {
+        return NextResponse.json({ success: false, error: 'El monto de capital debe ser mayor a cero.', code: 'INVALID_CAPITAL_AMOUNT' }, { status: 400 });
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        return NextResponse.json({ success: false, error: 'La fecha debe tener formato YYYY-MM-DD.', code: 'INVALID_DATE' }, { status: 400 });
+      }
+      Object.assign(existing, {
+        date,
+        amountUSD,
+        metadata: {
+          ...(existing.metadata && typeof existing.metadata === 'object' ? existing.metadata : {}),
+          channel: 'capital_p2p',
+          note,
+        },
+        updatedAt: new Date().toISOString(),
+      });
+      const saved = await saveStateForRequest(request, db);
+      if (!saved) {
+        return NextResponse.json({ success: false, error: 'No se pudo guardar el capital P2P en la base de datos.' }, { status: 500 });
+      }
+      return NextResponse.json({
+        success: true,
+        message: 'Capital P2P actualizado exitosamente',
+        transaction: { ...existing, receiptUrl: await resolveUploadUrl(existing.receiptUrl) },
+        persistence: persistenceInfo()
+      });
     }
 
     const typeRaw = String(payload.type || existing.type || '').toLowerCase();

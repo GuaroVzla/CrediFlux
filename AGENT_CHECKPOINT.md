@@ -3,9 +3,33 @@
 > Reglas completas: `AGENTS.md` → "Checkpoint de ejecución". Archivo conciso; sin logs.
 
 ## Estado actual
-- **ID / tarea:** `CREDIFLUX-ECOM-P2P-WAC` (revert KPI P2P a fórmula anterior)
-- **Actualizado:** 2026-12-05T00:47:00-04:00 · **Modelo/agente:** gpt-5.4 (opencode)
-- **Estado general:** `completado` (sin commit; cambios locales reversibles)
+- **ID / tarea:** `CREDIFLUX-ECOM-BINANCE-CLIENTE`
+- **Actualizado:** 2026-12-06T04:25:00+00:00 · **Modelo/agente:** DeepSeek V4.1 Flash Free (opencode)
+- **Estado general:** `completado` (sin commit)
+
+### Plan tarea actual
+| # | Paso | Estado | Artefacto / resultado |
+|---|------|--------|-----------------------|
+| 1 | Extraer alias contraparte Binance | completado | `server/services/ocr.js`: `extractBinanceCounterparty` (Alias comprador/vendedor), en OCR texto/AI + `counterpartyAlias` en data |
+| 2 | Persistir y mostrar columna Cliente | completado | `route.ts`: `metadata.counterpartyAlias` (solo Binance); `app/page.jsx`: columna `Cliente` al final (junto a Tasa P2P) |
+| 3 | Actualizar registro Binance existente | completado | Tx `56936a17…`: `metadata.counterpartyAlias` y `raw_ocr.counterpartyAlias` = `vev` |
+| 4 | Verificación | completado | `tsc --noEmit` OK; ocr 32/32; route+page 48/48 |
+
+## Próximo paso inmediato (Next Action)
+- Ninguno. Pendiente commit/despliegue cuando se solicite.
+
+## Historial
+- `CREDIFLUX-ECOM-BINANCE-ORDER-REF` (referencia = Orden número Binance): completado 2026-12-06T04:15:00+00:00
+- `CREDIFLUX-ECOM-CHANGE-PERCENTAGES` (5% y 6% en cambios): completado 2026-12-06T04:10:00+00:00
+- `CREDIFLUX-ECOM-CHANGE-USDT-OPTION` (USDT en origen/destino de cambios): completado 2026-12-06T04:05:00+00:00
+- `CREDIFLUX-ECOM-DAY-FILTER-LOCALDATE` (filtro día/mes usa fecha local): completado 2026-12-06T04:00:00+00:00
+- `CREDIFLUX-ECOM-P2P-RATE-REFERENCE` (referencia 1% tasa P2P): completado 2026-12-06T03:55:00+00:00
+- `CREDIFLUX-ECOM-CALC-WEEK-FILTER` (filtro Semana en módulo de cálculos): completado 2026-12-06T03:50:00+00:00
+- `CREDIFLUX-ECOM-CAPITAL-P2P` (capital P2P + KPI + Ganancia P2P coherente en USD/Bs): completado 2026-12-06T03:45:00+00:00
+- `CREDIFLUX-ECOM-OCR-BINANCE-USDT-AMOUNT` (Monto USD = USDT del comprobante): completado 2026-12-06T03:35:00+00:00
+- `CREDIFLUX-ECOM-OCR-BINANCE-DIRECTION` (desempate Binance Venta/Compra por texto): completado 2026-12-06T03:20:00+00:00
+- `CREDIFLUX-ECOM-OCR-SOURCE-P2P` (detección origen, Monto USD condicional, Tasa P2P): completado 2026-12-05T23:15:00-04:00
+- `CREDIFLUX-ECOM-P2P-WAC` (revert KPI P2P a fórmula anterior): completado 2026-12-05T00:47:00-04:00
 
 ## Plan (pasos atómicos)
 | # | Paso | Estado | Artefacto / resultado |

@@ -471,6 +471,54 @@ export function extractVenezuelanAmount(rawText) {
   return 0;
 }
 
+/**
+ * Extrae el alias de la contraparte en capturas de Binance (ej. "Alias del comprador").
+ */
+export function extractBinanceCounterparty(rawText) {
+  const text = String(rawText || '');
+  if (!text) return '';
+  const match = text.match(/(?:alias\s+del\s+(?:comprador|vendedor)|counterparty(?:'s)?\s+(?:nickname|name))[ \t]*[:\-]?[ \t]*([^\n\r]+)/i);
+  if (!match) return '';
+  const value = String(match[1] || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[|].*$/, '')
+    .trim();
+  // Evitar capturar líneas de UI que a veces siguen pegadas.
+  if (!value || /^(necesito ayuda|dejar comentario|seguir|help|chat)$/i.test(value)) return '';
+  return value.slice(0, 60);
+}
+
+/**
+ * Extrae la cantidad de USDT de una captura de Binance. Prioriza etiquetas como
+ * "Cantidad total", "Monto total" o "Recibes" y descarta la comisión.
+ */
+export function extractUsdtAmount(rawText) {
+  if (typeof rawText === 'number' && Number.isFinite(rawText)) {
+    return rawText > 0 && rawText <= 999999999.99 ? Number(rawText.toFixed(2)) : 0;
+  }
+  let text = String(rawText || '');
+  if (!text) return 0;
+
+  // La comisión también viene en USDT: se elimina para no tomarla por el monto.
+  text = text.replace(/(?:comisi[oó]n|fee)\s*[:\-]?\s*[\d.,]+\s*(?:USDT|USD₮)/gi, ' ');
+
+  const patterns = [
+    /(?:cantidad|monto|importe|total)\s*(?:total|recibida?|liberada?)?\s*[:\-]?\s*([\d.,]+)\s*(?:USDT|USD₮)/i,
+    /(?:recib(?:es|ir[aá]s|ido)|you\s*(?:will\s*)?(?:receive|get))\s*[:\-]?\s*([\d.,]+)\s*(?:USDT|USD₮)/i,
+    /([\d.,]+)\s*(?:USDT|USD₮)/i,
+  ];
+
+  for (const pattern of patterns) {
+    const match = text.match(pattern);
+    if (!match) continue;
+    const value = parseVenezuelanNumber(match[1]);
+    if (value > 0) return value;
+  }
+
+  return 0;
+}
+
 /** Los patrones inactivos nunca deben influir en el reconocimiento. */
 function getActiveRecognitionPatterns(patterns) {
   return (Array.isArray(patterns) ? patterns : []).filter((pat) => pat && pat.isActive !== false);
@@ -536,7 +584,12 @@ export function detectBankByVenezuelanCode(rawText) {
 }
 
 /**
- * Valida o empareja el banco emisor contra los patrones registrados por el Administrador
+ * Valida o empareja el banco emisor contra los patrones registrados por el Administrador.
+ *
+ * Además del nombre/clave textual, usa la dirección de la operación
+ * (venta/compra) para desempatar patrones casi idénticos como
+ * "Binance Venta" vs "Binance Compra", donde el OCR suele no incluir la marca
+ * y la firma visual puede confundirse.
  */
 export function matchBankWithPatterns(detectedText, detectedBank, patterns = []) {
   const activePatterns = getActiveRecognitionPatterns(patterns);
@@ -548,23 +601,134 @@ export function matchBankWithPatterns(detectedText, detectedBank, patterns = [])
   // El código SUDEBAN se agrega al texto de búsqueda para que el patrón
   // registrado (p. ej. "Venezuela") pueda coincidir aunque el comprobante no
   // mencione el nombre del banco.
-  const searchHaystack = `${detectedText || ''} ${detectedBank || ''} ${codeBank || ''}`.toLowerCase();
+  const textHaystack = String(detectedText || '').toLowerCase();
+  const guessHaystack = `${detectedBank || ''} ${codeBank || ''}`.toLowerCase();
+  const searchHaystack = `${textHaystack} ${guessHaystack}`;
+  const codeHaystack = String(codeBank || '').toLowerCase();
+  const direction = detectOperationDirection(detectedText);
+  const source = detectReceiptSource(detectedText);
 
+  let best = null;
   for (const pat of activePatterns) {
-    const bankNameLower = (pat.bankName || '').toLowerCase();
-    if (bankNameLower && searchHaystack.includes(bankNameLower)) {
-      return pat.bankName;
-    }
-    if (Array.isArray(pat.keywords)) {
-      for (const kw of pat.keywords) {
-        if (kw && searchHaystack.includes(kw.toLowerCase())) {
-          return pat.bankName;
+    const bankNameLower = String(pat.bankName || '').toLowerCase();
+    const keywords = Array.isArray(pat.keywords) ? pat.keywords : [];
+    const identity = `${bankNameLower} ${keywords.join(' ').toLowerCase()}`;
+    const patternDirection = detectOperationDirection(identity);
+    const patternIsBinance = /\bbinance\b/.test(identity);
+
+    let score = 0;
+    // El código SUDEBAN de la cuenta de origen manda sobre una línea "Banco:"
+    // que puede referirse al banco destino (comportamiento histórico).
+    if (codeHaystack) {
+      if (bankNameLower && codeHaystack.includes(bankNameLower)) {
+        score = Math.max(score, 200 + bankNameLower.length);
+      }
+      for (const kw of keywords) {
+        const kwLower = String(kw || '').toLowerCase().trim();
+        if (kwLower && codeHaystack.includes(kwLower)) {
+          score = Math.max(score, 200 + kwLower.length);
         }
       }
     }
+    // El nombre completo impreso en el texto es una señal fuerte; una
+    // coincidencia que proviene solo de la sugerencia del modelo pesa menos.
+    if (bankNameLower && textHaystack.includes(bankNameLower)) {
+      score = Math.max(score, bankNameLower.length + 100);
+    } else if (bankNameLower && guessHaystack.includes(bankNameLower)) {
+      score = Math.max(score, bankNameLower.length);
+    }
+    for (const kw of keywords) {
+      const kwLower = String(kw || '').toLowerCase().trim();
+      if (kwLower && searchHaystack.includes(kwLower)) {
+        score = Math.max(score, kwLower.length);
+      }
+    }
+
+    // Capturas de Binance: sus patrones suelen diferir solo por la dirección,
+    // así que el texto puede no contener "binance" (solo "Vender/Comprar USDT").
+    // La dirección solo puede "rescatar" un patrón sin coincidencia textual
+    // cuando el comprobante es realmente de Binance.
+    const eligible = score > 0 || (source === 'binance' && patternIsBinance);
+    if (!eligible) continue;
+    if (source === 'binance' && patternIsBinance) score += 40;
+    if (direction && patternDirection === direction) score += 60;
+    if (direction && patternDirection && patternDirection !== direction) score -= 50;
+
+    if (score <= 0) continue;
+    if (!best || score > best.score) best = { pat, score };
   }
 
-  return detectedBank || codeBank || 'Desconocido';
+  return best ? best.pat.bankName : (detectedBank || codeBank || 'Desconocido');
+}
+
+/**
+ * Clasifica el origen del comprobante a partir del texto OCR:
+ * - `binance`: capturas de Binance (montos en USDT, P2P/Spot, redes TRC20/BEP20…).
+ * - `banco`: transferencias y pago móvil de bancos venezolanos (VES).
+ * - `desconocido`: cuando no hay señales concluyentes.
+ * `modelHint` permite confiar en la clasificación del modelo de visión.
+ */
+export function detectReceiptSource(rawText, modelHint = null) {
+  const hint = String(modelHint || '').trim().toLowerCase();
+  if (hint === 'binance') return 'binance';
+  if (hint === 'banco' || hint === 'bank' || hint === 'transferencia' || hint === 'transfer') return 'banco';
+
+  const text = String(rawText || '').toLowerCase();
+  // Señales inequívocas de Binance/cripto. Se evalúan antes que las bancarias
+  // porque una captura P2P de Binance suele incluir también el banco de pago.
+  if (/binance|usdt|usd[\s-]?t|tether|trc20|erc20|bep20/.test(text)) return 'binance';
+  if (/banco|pago\s*m[oó]vil|transferencia|beneficiario|titular|sudeban|\bbs\.?\b|bol[ií]vares|\bves\b|referencia\s*bancaria/.test(text)) return 'banco';
+  return 'desconocido';
+}
+
+/**
+ * Detecta si la operación es una venta o compra de USDT a partir del texto.
+ * Devuelve `''` cuando el texto menciona ambas o ninguna.
+ */
+export function detectOperationDirection(rawText) {
+  const text = String(rawText || '').toLowerCase();
+  const sale = /(?:^|[^a-záéíóúñ])(?:vendiste|vendid[oa]|vendi[oó]|vende(?:r|ste)?|venta|has vendido|sold|sell(?:ing)?|you sold)(?:[^a-záéíóúñ]|$)/;
+  const purchase = /(?:^|[^a-záéíóúñ])(?:compraste|compr[eé]|compr[oó]|compra(?:r|ste)?|has comprado|bought|buy(?:ing)?|you bought)(?:[^a-záéíóúñ]|$)/;
+  const isSale = sale.test(text);
+  const isPurchase = purchase.test(text);
+  if (isSale && !isPurchase) return 'venta';
+  if (isPurchase && !isSale) return 'compra';
+  return '';
+}
+
+/**
+ * Corrige un nombre de patrón obtenido por firma visual cuando el texto del
+ * comprobante indica la dirección opuesta (p. ej. el visual dijo
+ * "Binance Compra" pero el comprobante dice "Vender USDT").
+ */
+export function reconcileBankWithReceiptDirection(bankName, rawText, patterns = []) {
+  const direction = detectOperationDirection(rawText);
+  if (!direction) return bankName;
+
+  const currentDirection = detectOperationDirection(bankName);
+  if (!currentDirection || currentDirection === direction) return bankName;
+
+  const stem = (value) => String(value || '')
+    .toLowerCase()
+    .replace(/vend\w*|venta|sell\w*|sold|compr\w*|compra|buy\w*|bought/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const currentStem = stem(bankName);
+
+  const candidates = getActiveRecognitionPatterns(patterns).filter((pat) => {
+    const identity = `${pat.bankName || ''} ${Array.isArray(pat.keywords) ? pat.keywords.join(' ') : ''}`;
+    return detectOperationDirection(identity) === direction;
+  });
+
+  // Preferir el patrón de la misma "familia" (p. ej. Binance → Binance) para no
+  // saltar a un patrón de otra entidad que también mencione venta/compra.
+  const sameFamily = candidates.find((pat) => {
+    const candidateStem = stem(pat.bankName);
+    return currentStem && candidateStem && (candidateStem.includes(currentStem) || currentStem.includes(candidateStem));
+  });
+
+  const candidate = sameFamily || candidates[0];
+  return candidate ? candidate.bankName : bankName;
 }
 
 /**
@@ -597,7 +761,7 @@ export function structurePlainOcrText(rawText, registeredPatterns = [], visualBa
 
   let referencia = 'N/A';
   const refKeyword = text.match(
-    /(?:ref(?:erencia)?|operaci[oó]n|nro\.?\s*n[uú]m(?:ero)?|n[uú]mero de (?:operaci[oó]n|referencia))\s*[:=]?\s*(\d[\d.\-]{5,})/i
+    /(?:orden\s*(?:n[uú]mero|no\.?|#)|order\s*(?:number|no\.?|#)|ref(?:erencia)?|operaci[oó]n|nro\.?\s*n[uú]m(?:ero)?|n[uú]mero de (?:operaci[oó]n|referencia))\s*[:=]?\s*(\d[\d.\-]{5,}\d)/i
   );
   if (refKeyword && refKeyword[1]) {
     referencia = refKeyword[1].replace(/[.\-\s]/g, '').replace(/^0+(?=\d)/, '');
@@ -622,7 +786,8 @@ export function structurePlainOcrText(rawText, registeredPatterns = [], visualBa
     if (codeName) line = codeName[1].trim();
     detectedBank = line.replace(/\s*[:].*$/, '').trim();
   }
-  const bancoOrigen = visualBankName || matchBankWithPatterns(text, detectedBank, activePatterns);
+  const ocrBankName = visualBankName || matchBankWithPatterns(text, detectedBank, activePatterns);
+  const bancoOrigen = reconcileBankWithReceiptDirection(ocrBankName, text, activePatterns);
   const bancoDestino = 'Desconocido';
 
   // Regla específica del banco detectado: el patrón activo puede afinar la
@@ -648,12 +813,18 @@ export function structurePlainOcrText(rawText, registeredPatterns = [], visualBa
     }
   }
 
+  const origenComprobante = detectReceiptSource(text);
+  const counterpartyAlias = origenComprobante === 'binance' ? extractBinanceCounterparty(text) : '';
+
   return {
     monto,
+    montoUsdt: extractUsdtAmount(text),
     fecha: fecha || new Date().toISOString().split('T')[0],
     referencia,
     bancoOrigen,
     bancoDestino,
+    counterpartyAlias,
+    origenComprobante,
     bankMatchSource: visualBankName ? 'visual-pattern' : (activePatterns.length > 0 ? 'text-pattern' : 'model'),
     textoIdentificado: text.slice(0, 500),
     confianza: monto > 0 ? '85%' : '0%'
@@ -663,10 +834,13 @@ export function structurePlainOcrText(rawText, registeredPatterns = [], visualBa
 function emptyOcrData() {
   return {
     monto: 0,
+    montoUsdt: 0,
     fecha: new Date().toISOString().split('T')[0],
     referencia: 'N/A',
     bancoOrigen: 'Desconocido',
     bancoDestino: 'Desconocido',
+    counterpartyAlias: '',
+    origenComprobante: 'desconocido',
     confianza: '0%'
   };
 }
@@ -808,7 +982,7 @@ export async function parseReceiptWithAI({
     ? `COMPARACIÓN VISUAL CON PATRÓN REGISTRADO: la imagen coincide con el patrón de ${visualMatch.bankName} (similitud ${(visualMatch.similarity * 100).toFixed(1)}%). El banco emisor (bancoOrigen) DEBE ser "${visualMatch.bankName}" exactamente, aunque el texto mencione otros bancos.`
     : '';
 
-  const SYSTEM_PROMPT = `Eres un perito bancario auditor y especialista en comprobantes de Pago Móvil (P2P/C2P) y transferencias de bancos venezolanos (Banesco, Banco de Venezuela BDV, Mercantil, BBVA Provincial, Bancaribe, BNC, Banco Bicentenario, etc.).
+  const SYSTEM_PROMPT = `Eres un perito bancario auditor y especialista en comprobantes de Pago Móvil (P2P/C2P), transferencias de bancos venezolanos (Banesco, Banco de Venezuela BDV, Mercantil, BBVA Provincial, Bancaribe, BNC, Banco Bicentenario, etc.) y capturas de operaciones en Binance (P2P/Spot en USDT).
 
 ${patternBankContext}
 ${visualContext}
@@ -831,14 +1005,34 @@ REGLAS ESTRICTAS DE EXTRACCIÓN FINANCIERA VENEZOLANA:
 
 4. REFERENCIA:
    - Número de confirmación o referencia bancaria (típicamente entre 6 y 12 dígitos).
+   - En capturas de Binance usa el "Orden número" / "Order number" (puede ser largo, solo dígitos).
+
+5. ALIAS CONTRAPARTE (aliasContraparte) — SOLO Binance:
+   - El nombre/alias que aparece como "Alias del comprador" o "Alias del vendedor".
+   - Si no es Binance o no aparece, devuelve "".
+
+6. ORIGEN DEL COMPROBANTE (origenComprobante):
+   - "binance" si es una captura de Binance: aparece la marca Binance, montos en USDT/USD₮, operación P2P/Spot, red TRC20/BEP20/ERC20, etc.
+   - "banco" si es un comprobante de banco venezolano: transferencia o pago móvil con montos en Bs/VES.
+   - "desconocido" si no es posible determinarlo con certeza.
+
+7. MONTO EN USDT (montoUsdt) — SOLO capturas de Binance:
+   - Es la cantidad de USDT de la operación, normalmente en la parte superior de la imagen:
+     "Cantidad total 201.43 USDT", "Monto total", "Recibes", "You receive".
+   - Devuelve el número puro (ej: 201.43). NO uses la comisión
+     ("Comisión 0.06 USDT") ni el monto en bolívares convertido a dólares.
+   - Si el comprobante no es de Binance, devuelve 0.
 
 Responde ÚNICAMENTE en JSON válido con este formato:
 {
   "montoBs": number (ej: 1850.50),
+  "montoUsdt": number (ej: 201.43, o 0 si no aplica),
   "fecha": "YYYY-MM-DD",
   "referencia": string,
+  "aliasContraparte": string,
   "bancoOrigen": string,
   "bancoDestino": string,
+  "origenComprobante": "banco" | "binance" | "desconocido",
   "textoIdentificado": string,
   "confianza": "99%"
 }`;
@@ -876,16 +1070,26 @@ Responde ÚNICAMENTE en JSON válido con este formato:
           const parsed = JSON.parse(content);
           const rawMonto = parsed.montoBs !== undefined ? parsed.montoBs : parsed.monto;
           const cleanMonto = extractVenezuelanAmount(rawMonto);
-          const matchedBankOrigin = visualBankName || matchBankWithPatterns(parsed.textoIdentificado || parsed.bancoOrigen, parsed.bancoOrigen, registeredPatterns);
+          const cleanMontoUsdt = extractUsdtAmount(parsed.montoUsdt) || extractUsdtAmount(parsed.textoIdentificado);
+          const matchingText = parsed.textoIdentificado || parsed.bancoOrigen;
+          const ocrBankName = visualBankName || matchBankWithPatterns(matchingText, parsed.bancoOrigen, registeredPatterns);
+          const matchedBankOrigin = reconcileBankWithReceiptDirection(ocrBankName, matchingText, registeredPatterns);
+          const origenComprobante = detectReceiptSource(parsed.textoIdentificado, parsed.origenComprobante);
+          const counterpartyAlias = origenComprobante === 'binance'
+            ? (String(parsed.aliasContraparte || '').trim().slice(0, 60) || extractBinanceCounterparty(parsed.textoIdentificado))
+            : '';
           return {
             success: true,
             provider: `OpenAI (${openAiModel})`,
             data: {
               monto: cleanMonto,
+              montoUsdt: cleanMontoUsdt,
               fecha: parsed.fecha || new Date().toISOString().split('T')[0],
               referencia: parsed.referencia || 'N/A',
               bancoOrigen: matchedBankOrigin,
               bancoDestino: parsed.bancoDestino || 'Desconocido',
+              counterpartyAlias,
+              origenComprobante,
               bankMatchSource: visualBankName ? 'visual-pattern' : fallbackBankSource,
               visualSimilarity: visualMatch?.similarity ?? null,
               confianza: parsed.confianza || '98%'
@@ -927,16 +1131,26 @@ Responde ÚNICAMENTE en JSON válido con este formato:
           const parsed = JSON.parse(cleanText);
           const rawMonto = parsed.montoBs !== undefined ? parsed.montoBs : parsed.monto;
           const cleanMonto = extractVenezuelanAmount(rawMonto);
-          const matchedBankOrigin = visualBankName || matchBankWithPatterns(parsed.textoIdentificado || parsed.bancoOrigen, parsed.bancoOrigen, registeredPatterns);
+          const cleanMontoUsdt = extractUsdtAmount(parsed.montoUsdt) || extractUsdtAmount(parsed.textoIdentificado);
+          const matchingText = parsed.textoIdentificado || parsed.bancoOrigen;
+          const ocrBankName = visualBankName || matchBankWithPatterns(matchingText, parsed.bancoOrigen, registeredPatterns);
+          const matchedBankOrigin = reconcileBankWithReceiptDirection(ocrBankName, matchingText, registeredPatterns);
+          const origenComprobante = detectReceiptSource(parsed.textoIdentificado, parsed.origenComprobante);
+          const counterpartyAlias = origenComprobante === 'binance'
+            ? (String(parsed.aliasContraparte || '').trim().slice(0, 60) || extractBinanceCounterparty(parsed.textoIdentificado))
+            : '';
           return {
             success: true,
             provider: `Google Gemini (${geminiModel})`,
             data: {
               monto: cleanMonto,
+              montoUsdt: cleanMontoUsdt,
               fecha: parsed.fecha || new Date().toISOString().split('T')[0],
               referencia: parsed.referencia || 'N/A',
               bancoOrigen: matchedBankOrigin,
               bancoDestino: parsed.bancoDestino || 'Desconocido',
+              counterpartyAlias,
+              origenComprobante,
               bankMatchSource: visualBankName ? 'visual-pattern' : fallbackBankSource,
               visualSimilarity: visualMatch?.similarity ?? null,
               confianza: parsed.confianza || '99%'

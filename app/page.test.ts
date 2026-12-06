@@ -220,6 +220,24 @@ describe('M-009: page.jsx — invariantes de paginación y sesión', () => {
     expect(source).toContain('Máximo retirable: <strong>{fmtUsd(capitalSummary.netCapital)}</strong>')
   })
 
+  it('registra capital P2P con KPI propio, listado y edición', () => {
+    expect(source).toContain('Registro Capital P2P')
+    expect(source).toContain('CAPITAL P2P')
+    expect(source).toContain("const CAPITAL_P2P_CHANNEL = 'capital_p2p'")
+    expect(source).toContain('calcCapitalP2PUSD')
+    expect(source).toContain('calcCapitalP2PRegisteredUSD + calcCapitalP2PComprasUSD - calcCapitalP2PVentasUSD')
+    expect(source).toContain('Registrado + compras − ventas')
+    expect(source).toContain('const calcGananciasUSD = Number((calcComprasUSD - calcVentasUSD).toFixed(2))')
+    expect(source).toContain('const resolveTxBcvRate = (tx) =>')
+    expect(source).toContain('const calcGananciasBs = Number(calcEcomTransactions.reduce')
+    expect(source).toContain('Capital consumido')
+    expect(source).toContain("fd.append('capitalP2P', 'true')")
+    expect(source).toContain('capitalP2P: true')
+    expect(source).toContain('handleSaveCapitalP2P')
+    expect(source).toContain('handleDeleteCapitalP2P')
+    expect(dashboardMetricsSource).toContain("t?.metadata?.channel !== 'capital_p2p'")
+  })
+
   it('muestra los abonos a capital de DINERO en el cronograma de pagos realizados', () => {
     // Los abonos a monto base no cierran cuotas de interés: se leen de
     // `payments` con metadata.cashPaymentType === 'capital' y se despliegan

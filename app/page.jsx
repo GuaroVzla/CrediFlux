@@ -116,9 +116,9 @@ const createEmptyManualRecord = () => ({
 });
 
 /** Opciones del formulario de cambios (origen y cuenta destino). */
-const CHANGE_FUND_OPTIONS = ['USD Fiat', 'Zelle', 'Zinli', 'Wally', 'PayPal', 'Airtm', 'Bybit', 'Crypto Pay'];
+const CHANGE_FUND_OPTIONS = ['USD Fiat', 'USDT', 'Zelle', 'Zinli', 'Wally', 'PayPal', 'Airtm', 'Bybit', 'Crypto Pay'];
 /** Porcentajes de ganancia permitidos en un cambio. */
-const CHANGE_PERCENTAGE_OPTIONS = ['1%', '1.5%', '2%', '2.5%', '3%', '3.5%', '4%', '4.5%', '5.5%', '6.5%'];
+const CHANGE_PERCENTAGE_OPTIONS = ['1%', '1.5%', '2%', '2.5%', '3%', '3.5%', '4%', '4.5%', '5%', '5.5%', '6%', '6.5%'];
 const parseChangePercentage = (value) => {
   const parsed = Number(String(value || '').replace('%', '').trim());
   return Number.isFinite(parsed) ? parsed : 0;
@@ -131,6 +131,34 @@ const computeChangeValues = (amount, percentage) => {
   if (!Number.isFinite(base) || base <= 0 || pct <= 0) return { profit: 0, total: 0 };
   const profit = Number(((base * pct) / 100).toFixed(2));
   return { profit, total: Number((base + profit).toFixed(2)) };
+};
+
+/** Capital P2P: fondo de trabajo registrado para operar; el KPI suma estos montos. */
+const CAPITAL_P2P_CHANNEL = 'capital_p2p';
+const createEmptyCapitalP2PForm = () => ({ amount: '', date: todayLocalIso(), note: '' });
+
+const getIsoWeekKey = (date = new Date()) => {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+};
+
+const getIsoWeekRange = (weekValue) => {
+  const match = String(weekValue || '').match(/^(\d{4})-W(\d{2})$/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const week = Number(match[2]);
+  const jan4 = new Date(Date.UTC(year, 0, 4));
+  const jan4Day = jan4.getUTCDay() || 7;
+  const monday = new Date(jan4);
+  monday.setUTCDate(jan4.getUTCDate() - jan4Day + 1 + (week - 1) * 7);
+  const sunday = new Date(monday);
+  sunday.setUTCDate(monday.getUTCDate() + 6);
+  const fmt = (d) => d.toISOString().slice(0, 10);
+  return { start: fmt(monday), end: fmt(sunday) };
 };
 
 /** Imagen de patrón con sustitución automática si la URL falla o expira. */
@@ -432,11 +460,15 @@ export default function CrediFluxApp() {
     processing: false,
     ocrExtracted: null,
     operationRate: '',
-    feeBs: ''
+    feeBs: '',
+    amountUsd: ''
   });
 
   // Registro manual de transacciones (creación y edición, sin comprobante OCR)
   const [manualRecord, setManualRecord] = useState(createEmptyManualRecord);
+
+  // Origen del último comprobante analizado por el OCR (banco | binance | desconocido).
+  const ocrDetectedSource = String(ocrForm.ocrExtracted?.origenComprobante || 'desconocido').toLowerCase();
 
   // Transactions table filters & sort
   const [txSearch, setTxSearch] = useState('');
@@ -446,8 +478,9 @@ export default function CrediFluxApp() {
 
   // Calculations module
   const [calcPeriod, setCalcPeriod] = useState('month');
-  const [calcDate, setCalcDate] = useState(new Date().toISOString().slice(0, 7));
+  const [calcDate, setCalcDate] = useState(todayLocalIso().slice(0, 7));
   const fileInputRef = useRef(null);
+  const amountUsdInputRef = useRef(null);
 
   // Cambios (e-commerce): registro de operaciones con ganancia por porcentaje
   const [changeModal, setChangeModal] = useState({ open: false });
@@ -460,6 +493,12 @@ export default function CrediFluxApp() {
   const [changeHistorySort, setChangeHistorySort] = useState({ field: 'date', dir: 'desc' });
   const [changeDeletingId, setChangeDeletingId] = useState(null);
   const changeFormValues = computeChangeValues(changeForm.amount, changeForm.percentage);
+
+  // Capital P2P (e-commerce): fondo registrado y editable; alimenta su KPI.
+  const [capitalP2PModal, setCapitalP2PModal] = useState({ open: false, mode: 'create', id: null });
+  const [capitalP2PForm, setCapitalP2PForm] = useState(createEmptyCapitalP2PForm);
+  const [capitalP2PSaving, setCapitalP2PSaving] = useState(false);
+  const [capitalP2PDeletingId, setCapitalP2PDeletingId] = useState(null);
 
   // Search & Filter
   const [clientSearch, setClientSearch] = useState('');
@@ -1793,6 +1832,15 @@ export default function CrediFluxApp() {
       return;
     }
 
+    // Si el OCR ya identificó una transferencia bancaria, el Monto USD es
+    // obligatorio para calcular la Tasa P2P antes de registrar.
+    const detectedSource = String(ocrForm.ocrExtracted?.origenComprobante || 'desconocido').toLowerCase();
+    if (detectedSource === 'banco' && !(Number(ocrForm.amountUsd) > 0)) {
+      notify('Este comprobante es una transferencia bancaria: el Monto USD es obligatorio.', 'error');
+      amountUsdInputRef.current?.focus();
+      return;
+    }
+
     setOcrForm(prev => ({ ...prev, processing: true }));
 
     // Evita que el botón quede en "Analizando..." indefinidamente si Vercel
@@ -1814,6 +1862,9 @@ export default function CrediFluxApp() {
       }
       if (String(ocrForm.feeBs).trim() !== '') {
         formData.append('feeBs', String(ocrForm.feeBs).trim());
+      }
+      if (String(ocrForm.amountUsd).trim() !== '') {
+        formData.append('amountUsd', String(ocrForm.amountUsd).trim());
       }
       if (ocrForm.file) {
         formData.append('receiptFile', ocrForm.file);
@@ -1865,7 +1916,8 @@ export default function CrediFluxApp() {
           processing: false,
           ocrExtracted: data.ocr?.data || null,
           operationRate: '',
-          feeBs: ''
+          feeBs: '',
+          amountUsd: ''
         });
         if (fileInputRef.current) fileInputRef.current.value = '';
         fetchAllData();
@@ -1873,6 +1925,9 @@ export default function CrediFluxApp() {
         notify(data.error || 'Error al procesar el comprobante', 'error');
         if (data.ocr?.data) {
           setOcrForm(prev => ({ ...prev, ocrExtracted: data.ocr.data }));
+        }
+        if (data.code === 'AMOUNT_USD_REQUIRED') {
+          amountUsdInputRef.current?.focus();
         }
       }
     } catch (err) {
@@ -2102,6 +2157,96 @@ export default function CrediFluxApp() {
       notify(err?.message || 'Error al eliminar el cambio', 'error');
     } finally {
       setChangeDeletingId(null);
+    }
+  };
+
+  const openCapitalP2PModal = () => {
+    setCapitalP2PForm(createEmptyCapitalP2PForm());
+    setCapitalP2PModal({ open: true, mode: 'create', id: null });
+  };
+
+  const openEditCapitalP2P = (tx) => {
+    setCapitalP2PForm({
+      amount: String(Number(tx.amountUSD) || ''),
+      date: String(tx.date || tx.createdAt || '').slice(0, 10) || todayLocalIso(),
+      note: String(tx.metadata?.note || ''),
+    });
+    setCapitalP2PModal({ open: true, mode: 'edit', id: tx.id });
+  };
+
+  const closeCapitalP2PModal = () => {
+    setCapitalP2PModal({ open: false, mode: 'create', id: null });
+    setCapitalP2PForm(createEmptyCapitalP2PForm());
+    setCapitalP2PSaving(false);
+  };
+
+  const handleSaveCapitalP2P = async (e) => {
+    e?.preventDefault?.();
+    if (!currentUser) return;
+    if (checkIsExpired(currentUser)) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
+
+    const amount = Number(capitalP2PForm.amount);
+    const date = String(capitalP2PForm.date || '').trim();
+    const note = String(capitalP2PForm.note || '').trim();
+    if (!Number.isFinite(amount) || amount <= 0) { notify('Ingresa un monto de capital mayor a cero.', 'error'); return; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { notify('Selecciona una fecha válida.', 'error'); return; }
+
+    const isEdit = capitalP2PModal.mode === 'edit' && capitalP2PModal.id;
+    setCapitalP2PSaving(true);
+    try {
+      let res;
+      if (isEdit) {
+        res = await fetch('/api/ecommerce', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', 'x-user-id': currentUser.id },
+          body: JSON.stringify({ id: capitalP2PModal.id, capitalP2P: true, amountUSD: amount, date, note })
+        });
+      } else {
+        const fd = new FormData();
+        fd.append('capitalP2P', 'true');
+        fd.append('amountUSD', String(amount.toFixed(2)));
+        fd.append('date', date);
+        if (note) fd.append('note', note);
+        res = await fetch('/api/ecommerce', {
+          method: 'POST',
+          headers: { 'x-user-id': currentUser.id },
+          body: fd
+        });
+      }
+      const data = await res.json().catch(() => ({}));
+      if (data.licenseExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
+      if (!res.ok || !data.success) throw new Error(data.error || 'Error al guardar el capital P2P');
+      notify(isEdit ? 'Capital P2P actualizado' : 'Capital P2P registrado');
+      // Mantener el modal abierto para ver el listado actualizado.
+      setCapitalP2PModal({ open: true, mode: 'create', id: null });
+      setCapitalP2PForm(createEmptyCapitalP2PForm());
+      fetchAllData();
+    } catch (err) {
+      notify(err?.message || 'Error al guardar el capital P2P', 'error');
+    } finally {
+      setCapitalP2PSaving(false);
+    }
+  };
+
+  const handleDeleteCapitalP2P = async (id) => {
+    if (!currentUser) return;
+    if (checkIsExpired(currentUser)) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
+    if (!confirm('¿Eliminar este registro de capital P2P? El KPI Capital P2P se recalculará.')) return;
+    setCapitalP2PDeletingId(id);
+    try {
+      const res = await fetch(`/api/ecommerce?id=${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { 'x-user-id': currentUser.id }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data.licenseExpired) { notify(SUPPORT_CONTACT_TEXT, 'error'); return; }
+      if (!res.ok || !data.success) throw new Error(data.error || 'Error al eliminar el capital P2P');
+      notify('Capital P2P eliminado y KPI actualizado');
+      fetchAllData();
+    } catch (err) {
+      notify(err?.message || 'Error al eliminar el capital P2P', 'error');
+    } finally {
+      setCapitalP2PDeletingId(null);
     }
   };
 
@@ -5197,7 +5342,7 @@ export default function CrediFluxApp() {
         {activeTab === 'ecommerce' && (() => {
           // Filtrado de transacciones para la tabla
           const filteredTxs = (ecommerceData.transactions || []).filter(tx => {
-            if (tx?.metadata?.channel === 'physical' || tx?.metadata?.channel === 'change' || tx?.ocrProvider === 'Fisico') return false;
+            if (tx?.metadata?.channel === 'physical' || tx?.metadata?.channel === 'change' || tx?.metadata?.channel === CAPITAL_P2P_CHANNEL || tx?.ocrProvider === 'Fisico') return false;
             const matchesType = txTypeFilter === 'todos' ? true : tx.type === txTypeFilter;
             const searchLower = debouncedTxSearch.toLowerCase().trim();
             if (!searchLower) return matchesType;
@@ -5254,19 +5399,22 @@ export default function CrediFluxApp() {
             }
           };
 
-          // Módulo de Cálculos (Filtros: Día, Mes, Año)
+          // Módulo de Cálculos (Filtros: Día, Semana, Mes, Año)
+          const calcWeekRange = calcPeriod === 'week' ? getIsoWeekRange(calcDate) : null;
           const calcTransactions = (ecommerceData.transactions || []).filter(tx => {
             const txDate = tx.date || (tx.createdAt ? tx.createdAt.slice(0, 10) : '');
             if (!txDate) return false;
             if (calcPeriod === 'day') return txDate === calcDate;
+            if (calcPeriod === 'week') return !!calcWeekRange && txDate >= calcWeekRange.start && txDate <= calcWeekRange.end;
             if (calcPeriod === 'month') return txDate.startsWith(calcDate);
             if (calcPeriod === 'year') return txDate.startsWith(calcDate);
             return true;
           });
           const isPhysicalTx = (tx) => tx?.metadata?.channel === 'physical' || tx?.ocrProvider === 'Fisico';
           const isChangeTx = (tx) => tx?.metadata?.channel === 'change';
-          // El P2P excluye tanto movimientos físicos legados como registros de cambio.
-          const calcEcomTransactions = calcTransactions.filter(tx => !isPhysicalTx(tx) && !isChangeTx(tx));
+          const isCapitalP2pTx = (tx) => tx?.metadata?.channel === CAPITAL_P2P_CHANNEL;
+          // El P2P excluye movimientos físicos legados, registros de cambio y capital.
+          const calcEcomTransactions = calcTransactions.filter(tx => !isPhysicalTx(tx) && !isChangeTx(tx) && !isCapitalP2pTx(tx));
           const calcChangeTransactions = calcTransactions.filter(isChangeTx);
 
           const calcComprasBs = calcEcomTransactions
@@ -5282,9 +5430,41 @@ export default function CrediFluxApp() {
             .filter(t => t.type === 'venta')
             .reduce((sum, t) => sum + (Number(t.amountUSD) || Number(t.amount) || 0), 0);
 
-          // GANANCIA NETA P2P: ventas menos compras (solo operaciones no físicas/cambios).
-          const calcGananciasBs = calcVentasBs - calcComprasBs;
-          const calcGananciasUSD = calcVentasUSD - calcComprasUSD;
+          // Tasa BCV por día: se usa la guardada en cada transacción (snapshot
+          // del momento del registro) y, si falta, la tasa BCV histórica de ese
+          // mismo día.
+          const bcvRateByDay = new Map();
+          for (const rateRow of (ecommerceData.exchangeRates || [])) {
+            if (String(rateRow?.source || '').toLowerCase() !== 'bcv') continue;
+            const rateValue = Number(rateRow?.rate);
+            const day = String(rateRow?.fetchedAt || rateRow?.createdAt || '').slice(0, 10);
+            if (!(rateValue > 0) || !day) continue;
+            const previous = bcvRateByDay.get(day);
+            const stamp = new Date(rateRow?.fetchedAt || rateRow?.createdAt || 0).getTime();
+            if (!previous || stamp >= previous.stamp) bcvRateByDay.set(day, { rate: rateValue, stamp });
+          }
+          const resolveTxBcvRate = (tx) => {
+            const stored = Number(tx?.bcvRate);
+            if (stored > 0) return stored;
+            const day = String(tx?.date || (tx?.createdAt || '').slice(0, 10)).slice(0, 10);
+            const historical = bcvRateByDay.get(day);
+            if (historical?.rate > 0) return historical.rate;
+            return Number(dolarRates?.oficial) || 0;
+          };
+
+          // GANANCIA P2P: variación del capital P2P (compras − ventas). Si se
+          // vende más USDT del que se compra, el capital baja y la ganancia es
+          // negativa, aunque el flujo de ventas sea mayor. Solo operaciones
+          // P2P (excluye físicas, cambios y capital registrado).
+          const calcGananciasUSD = Number((calcComprasUSD - calcVentasUSD).toFixed(2));
+          // Monto en Bs: cada transacción se convierte con la tasa BCV de su
+          // propio día (compra suma, venta resta).
+          const calcGananciasBs = Number(calcEcomTransactions.reduce((sum, tx) => {
+            if (tx.type !== 'compra' && tx.type !== 'venta') return sum;
+            const usd = Number(tx.amountUSD) || Number(tx.amount) || 0;
+            const signed = tx.type === 'compra' ? usd : -usd;
+            return sum + signed * resolveTxBcvRate(tx);
+          }, 0).toFixed(2));
 
           // Ganancia Cambios: suma de la ganancia neta de cada cambio activo
           // (monto de cambio × porcentaje / 100).
@@ -5297,6 +5477,25 @@ export default function CrediFluxApp() {
           // Ganancia P2P + Cambios: suma de la ganancia P2P (ventas − compras)
           // y la ganancia por cambios, ambas en USD.
           const calcGananciaP2PCambiosUSD = calcGananciasUSD + calcCambiosUSD;
+
+          // CAPITAL P2P = capital registrado + compras USDT − ventas USDT.
+          // Se calcula sobre todo el histórico (incluye de inmediato lo que
+          // registre el escáner OCR), sin depender del período seleccionado.
+          const capitalP2pTxs = (ecommerceData.transactions || []).filter(tx => isCapitalP2pTx(tx));
+          const calcCapitalP2PRegisteredUSD = Number(capitalP2pTxs
+            .reduce((sum, t) => sum + (Number(t.amountUSD) || Number(t.amount) || 0), 0)
+            .toFixed(2));
+          const operationalCapitalTxs = (ecommerceData.transactions || [])
+            .filter(tx => !isPhysicalTx(tx) && !isChangeTx(tx) && !isCapitalP2pTx(tx));
+          const calcCapitalP2PComprasUSD = Number(operationalCapitalTxs
+            .filter(t => t.type === 'compra')
+            .reduce((sum, t) => sum + (Number(t.amountUSD) || Number(t.amount) || 0), 0)
+            .toFixed(2));
+          const calcCapitalP2PVentasUSD = Number(operationalCapitalTxs
+            .filter(t => t.type === 'venta')
+            .reduce((sum, t) => sum + (Number(t.amountUSD) || Number(t.amount) || 0), 0)
+            .toFixed(2));
+          const calcCapitalP2PUSD = Number((calcCapitalP2PRegisteredUSD + calcCapitalP2PComprasUSD - calcCapitalP2PVentasUSD).toFixed(2));
 
           return (
             <div className="space-y-8">
@@ -5315,7 +5514,7 @@ export default function CrediFluxApp() {
                 )}
               </div>
 
-              {/* Módulo de Cálculos Financieros (Día, Mes, Año) */}
+              {/* Módulo de Cálculos Financieros (Día, Semana, Mes, Año) */}
               <div className={`p-6 rounded-3xl border ${themeDark ? 'bg-slate-900/80 border-slate-800' : 'bg-white border-slate-200'}`}>
                 <div className="flex flex-col items-stretch gap-4 mb-6 md:flex-row md:items-center md:justify-between">
                   <div>
@@ -5324,18 +5523,18 @@ export default function CrediFluxApp() {
                       Módulo de Cálculos & Resumen Financiero
                     </h3>
                     <p className="text-xs text-slate-400">
-                      Totales y balance expresados en Bolívares (Bs) y Dólares (USD). La Ganancia P2P se calcula como Ventas − Compras (sin descontar capital, que es patrimonio).
+                      Totales y balance expresados en Bolívares (Bs) y Dólares (USD). La Ganancia P2P refleja la variación del capital (compras − ventas); el monto en Bs usa la tasa BCV del día de cada transacción.
                     </p>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-start gap-2 md:flex-nowrap md:justify-end">
-                    {/* Botones de filtro: Día, Mes, Año */}
+                    {/* Botones de filtro: Día, Semana, Mes, Año */}
                     <div className="flex shrink-0 bg-slate-800 p-1 rounded-2xl border border-slate-700">
                       <button
                         type="button"
                         onClick={() => {
                           setCalcPeriod('day');
-                          setCalcDate(new Date().toISOString().split('T')[0]);
+                          setCalcDate(todayLocalIso());
                         }}
                         className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${calcPeriod === 'day' ? 'bg-emerald-500 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'
                           }`}
@@ -5345,8 +5544,19 @@ export default function CrediFluxApp() {
                       <button
                         type="button"
                         onClick={() => {
+                          setCalcPeriod('week');
+                          setCalcDate(getIsoWeekKey(new Date()));
+                        }}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${calcPeriod === 'week' ? 'bg-emerald-500 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'
+                          }`}
+                      >
+                        Semana
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
                           setCalcPeriod('month');
-                          setCalcDate(new Date().toISOString().slice(0, 7));
+                          setCalcDate(todayLocalIso().slice(0, 7));
                         }}
                         className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${calcPeriod === 'month' ? 'bg-emerald-500 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'
                           }`}
@@ -5376,6 +5586,15 @@ export default function CrediFluxApp() {
                         className="min-w-0 flex-1 px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-2"
                       />
                     )}
+                    {calcPeriod === 'week' && (
+                      <input
+                        type="week"
+                        aria-label="Semana del período"
+                        value={calcDate}
+                        onChange={(e) => setCalcDate(e.target.value)}
+                        className="min-w-0 flex-1 px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-2"
+                      />
+                    )}
                     {calcPeriod === 'month' && (
                       <input
                         type="month"
@@ -5400,7 +5619,7 @@ export default function CrediFluxApp() {
                 </div>
 
                 {/* Tarjetas de Resumen en Bs y USD */}
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-5">
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-6 gap-5">
                   {/* Compras */}
                   <div className="p-5 rounded-2xl bg-slate-800/50 border border-slate-700/60">
                     <div className="flex items-center justify-between text-rose-400 font-semibold text-xs uppercase tracking-wide mb-2">
@@ -5434,19 +5653,21 @@ export default function CrediFluxApp() {
                   </div>
 
                   {/* Ganancias */}
-                  <div className={`p-5 rounded-2xl border ${calcGananciasBs >= 0 ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-rose-500/10 border-rose-500/30'}`}>
+                  <div className={`p-5 rounded-2xl border ${calcGananciasUSD >= 0 ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-rose-500/10 border-rose-500/30'}`}>
                     <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide mb-2">
-                      <span className={calcGananciasBs >= 0 ? 'text-emerald-400' : 'text-rose-400'}>Ganancia P2P</span>
-                      <TrendingUp className={`w-4 h-4 ${calcGananciasBs >= 0 ? 'text-emerald-400' : 'text-rose-400'}`} />
+                      <span className={calcGananciasUSD >= 0 ? 'text-emerald-400' : 'text-rose-400'}>Ganancia P2P</span>
+                      <TrendingUp className={`w-4 h-4 ${calcGananciasUSD >= 0 ? 'text-emerald-400' : 'text-rose-400'}`} />
                     </div>
                     <div className="space-y-1">
-                      <div className={`text-2xl font-extrabold ${calcGananciasBs >= 0 ? 'text-teal-300' : 'text-rose-400'}`}>
-                        {calcGananciasBs >= 0 ? '+' : ''}{calcGananciasBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-sm font-semibold">Bs</span>
+                      <div className={`text-2xl font-extrabold ${calcGananciasUSD >= 0 ? 'text-teal-300' : 'text-rose-400'}`}>
+                        {calcGananciasUSD >= 0 ? '+' : ''}${calcGananciasUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-sm font-semibold">USD</span>
+                      </div>
+                      <div className={`text-sm font-bold ${calcGananciasBs >= 0 ? 'text-emerald-400' : 'text-rose-300'}`}>
+                        {calcGananciasBs >= 0 ? '+' : ''}{calcGananciasBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-xs font-normal text-slate-400">Bs</span>
                       </div>
                       <div className={`text-sm font-bold ${calcGananciasUSD >= 0 ? 'text-emerald-400' : 'text-rose-300'}`}>
-                        {calcGananciasUSD >= 0 ? '+' : ''}${calcGananciasUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} <span className="text-xs font-normal text-slate-400">USD</span>
+                        {calcGananciasUSD >= 0 ? 'Capital recuperado' : 'Capital consumido'} <span className="text-xs font-normal text-slate-400">(compras − ventas)</span>
                       </div>
-
                     </div>
                   </div>
 
@@ -5481,9 +5702,25 @@ export default function CrediFluxApp() {
                       </div>
                     </div>
                   </div>
+
+                  {/* Capital P2P: capital registrado + compras − ventas */}
+                  <div className={`p-5 rounded-2xl border ${calcCapitalP2PUSD >= 0 ? 'bg-indigo-500/10 border-indigo-500/30' : 'bg-rose-500/10 border-rose-500/30'}`}>
+                    <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide mb-2">
+                      <span className={calcCapitalP2PUSD >= 0 ? 'text-indigo-400' : 'text-rose-400'}>CAPITAL P2P</span>
+                      <Wallet className={`w-4 h-4 ${calcCapitalP2PUSD >= 0 ? 'text-indigo-400' : 'text-rose-400'}`} />
+                    </div>
+                    <div className="space-y-1">
+                      <div className={`text-2xl font-extrabold ${calcCapitalP2PUSD >= 0 ? 'text-indigo-300' : 'text-rose-400'}`}>
+                        ${calcCapitalP2PUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-sm font-semibold">USD</span>
+                      </div>
+                      <div className="text-sm font-bold text-slate-400">
+                        Registrado + compras − ventas <span className="text-xs font-normal text-slate-400">(USD)</span>
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
-                <div className="mt-5 flex flex-wrap gap-2">
+                <div className="mt-5 flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => { setChangeForm(createEmptyChangeForm()); setChangeModal({ open: true }); }}
@@ -5492,18 +5729,44 @@ export default function CrediFluxApp() {
                     <ArrowLeftRight className="w-5 h-5" />
                     Registro de Cambios
                   </button>
+                  <button
+                    type="button"
+                    onClick={openCapitalP2PModal}
+                    className="inline-flex items-center gap-2.5 px-6 py-3 rounded-xl bg-indigo-500 hover:bg-indigo-600 text-white text-sm font-extrabold shadow-lg shadow-indigo-500/20 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/50"
+                  >
+                    <Wallet className="w-5 h-5" />
+                    Registro Capital P2P
+                  </button>
+
+                  {(() => {
+                    const p2pRate = Number(dolarRates?.p2pAverage) || 0;
+                    const sellRate = p2pRate > 0 ? p2pRate * 1.01 : 0;
+                    const buyRate = p2pRate > 0 ? p2pRate * 0.99 : 0;
+                    const fmtRate = (v) => v > 0 ? v.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—';
+                    return (
+                      <div className="ml-auto rounded-xl border border-slate-700/60 bg-slate-800/50 px-4 py-2 text-xs">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                          Referencia 1% sobre tasa P2P {p2pRate > 0 ? <span className="text-slate-300 normal-case">({fmtRate(p2pRate)} Bs)</span> : null}
+                        </p>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
+                          <span className="text-slate-300">Vender: <span className="font-bold text-emerald-400">{fmtRate(sellRate)}</span> <span className="text-slate-500">Bs</span></span>
+                          <span className="text-slate-300">Comprar: <span className="font-bold text-sky-400">{fmtRate(buyRate)}</span> <span className="text-slate-500">Bs</span></span>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 
               {/* Escáner OCR & Formulario */}
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                <div className={`p-6 rounded-3xl border ${themeDark ? 'bg-slate-900/80 border-slate-800' : 'bg-white border-slate-200'}`}>
-                  <div className="flex items-center gap-2 mb-4">
-                    <Sparkles className="w-5 h-5 text-emerald-400" />
+              <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
+                <div className={`p-4 rounded-2xl border ${themeDark ? 'bg-slate-900/80 border-slate-800' : 'bg-white border-slate-200'}`}>
+                  <div className="flex items-center gap-2 mb-3">
+                    <Sparkles className="w-4 h-4 text-emerald-400" />
                     <h3 className="font-bold text-base text-slate-200">Escáner OCR Inteligente</h3>
                   </div>
 
-                  <form onSubmit={handleProcessOcrAndSave} className="space-y-4">
+                  <form onSubmit={handleProcessOcrAndSave} className="space-y-3">
                     {/* Selector de Tipo: VENTA USDT / COMPRA USDT */}
                     <div>
                       <label className="block text-xs font-semibold uppercase tracking-wide text-slate-300 mb-1.5">
@@ -5540,7 +5803,7 @@ export default function CrediFluxApp() {
                       </label>
                       <label
                         htmlFor="ocr-capture"
-                        className="block border-2 border-dashed border-slate-700 hover:border-emerald-500 rounded-2xl p-4 text-center cursor-pointer transition-all bg-slate-800/30 hover:bg-slate-800/50 focus-within:ring-2 focus-within:ring-emerald-500"
+                        className="block border-2 border-dashed border-slate-700 hover:border-emerald-500 rounded-xl p-3 text-center cursor-pointer transition-all bg-slate-800/30 hover:bg-slate-800/50 focus-within:ring-2 focus-within:ring-emerald-500"
                       >
                         <input
                           id="ocr-capture"
@@ -5555,7 +5818,7 @@ export default function CrediFluxApp() {
                             <img
                               src={ocrForm.filePreview}
                               alt="Capture Preview"
-                              className="max-h-40 mx-auto rounded-xl object-contain border border-slate-700"
+                              className="max-h-28 mx-auto rounded-lg object-contain border border-slate-700"
                             />
                             <p className="text-xs text-emerald-400 font-semibold truncate">
                               {ocrForm.file?.name}
@@ -5563,8 +5826,8 @@ export default function CrediFluxApp() {
                             <span className="text-xs text-slate-400">Click para cambiar imagen</span>
                           </div>
                         ) : (
-                          <div className="py-4">
-                            <Upload className="w-8 h-8 text-emerald-400 mx-auto mb-2 opacity-80" />
+                          <div className="py-2">
+                            <Upload className="w-6 h-6 text-emerald-400 mx-auto mb-1 opacity-80" />
                             <p className="text-xs font-semibold text-slate-300">
                               Arrastra o haz click para subir capture
                             </p>
@@ -5574,9 +5837,40 @@ export default function CrediFluxApp() {
                       </label>
                     </div>
 
+                    {/* Monto USD de la operación: obligatorio para banco, opcional para Binance */}
+                    <div>
+                      <label htmlFor="ocr-amount-usd" className="block text-xs font-semibold uppercase tracking-wide text-slate-300 mb-1.5">
+                        Monto USD{' '}
+                        {ocrDetectedSource === 'banco'
+                          ? <span className="text-rose-400 normal-case">· obligatorio</span>
+                          : <span className="text-slate-500 normal-case">· opcional</span>}
+                      </label>
+                      <input
+                        id="ocr-amount-usd"
+                        ref={amountUsdInputRef}
+                        type="text"
+                        inputMode="decimal"
+                        aria-required={ocrDetectedSource === 'banco'}
+                        placeholder="Ej. 100.00"
+                        value={ocrForm.amountUsd}
+                        onChange={(e) => setOcrForm({ ...ocrForm, amountUsd: e.target.value })}
+                        className={`w-full px-3 py-2 bg-slate-800 border rounded-xl text-xs text-white focus:outline-none focus:ring-2 ${ocrDetectedSource === 'banco' && !(Number(ocrForm.amountUsd) > 0)
+                          ? 'border-rose-500/70 focus:ring-rose-500'
+                          : 'border-slate-700'
+                          }`}
+                      />
+                      <p className="mt-1 text-[11px] text-slate-400 leading-snug">
+                        {ocrDetectedSource === 'binance'
+                          ? 'Opcional: si se deja vacío se usa la cantidad de USDT del comprobante.'
+                          : ocrDetectedSource === 'banco'
+                            ? 'Obligatorio: se usa para calcular la Tasa P2P (Monto Bs ÷ Monto USD).'
+                            : 'En transferencias bancarias se usa para calcular la Tasa P2P.'}
+                      </p>
+                    </div>
+
                     {/* Fecha y acceso al registro manual (sin extracción OCR) */}
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                      <div className="flex-1">
+                    <div className="flex flex-col gap-2">
+                      <div>
                         <label htmlFor="ocr-date" className="block text-xs font-semibold uppercase tracking-wide text-slate-300 mb-1">
                           Fecha
                         </label>
@@ -5591,54 +5885,23 @@ export default function CrediFluxApp() {
                       <button
                         type="button"
                         onClick={openManualRecord}
-                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 text-xs font-bold transition-colors whitespace-nowrap"
+                        className="inline-flex w-full items-center justify-center gap-1.5 px-4 py-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 text-xs font-bold transition-colors whitespace-nowrap"
                       >
                         <Plus className="w-4 h-4" />
                         Registro manual
                       </button>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label htmlFor="ocr-operation-rate" className="block text-xs font-semibold uppercase tracking-wide text-slate-300 mb-1.5">
-                          Tasa de la operación (Bs/USDT) <span className="text-slate-500 normal-case">· opcional</span>
-                        </label>
-                        <input
-                          id="ocr-operation-rate"
-                          type="number"
-                          min="0.0001"
-                          step="0.01"
-                          inputMode="decimal"
-                          placeholder={dolarRates?.p2pAverage ? String(dolarRates.p2pAverage) : 'Ej. 52.00'}
-                          value={ocrForm.operationRate}
-                          onChange={(e) => setOcrForm({ ...ocrForm, operationRate: e.target.value })}
-                          className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-2"
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="ocr-fee-bs" className="block text-xs font-semibold uppercase tracking-wide text-slate-300 mb-1.5">
-                          Comisión (Bs) <span className="text-slate-500 normal-case">· opcional</span>
-                        </label>
-                        <input
-                          id="ocr-fee-bs"
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          inputMode="decimal"
-                          placeholder="0.00"
-                          value={ocrForm.feeBs}
-                          onChange={(e) => setOcrForm({ ...ocrForm, feeBs: e.target.value })}
-                          className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-2"
-                        />
-                      </div>
-                    </div>
-                    <p className="text-[11px] text-slate-400 leading-relaxed">
-                      Con la tasa real se calcula el costo promedio ponderado (WAC) y la ganancia neta. Si se deja vacía se usa la tasa implícita del comprobante.
-                    </p>
-
                     {ocrForm.ocrExtracted && (
                       <div className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-xs text-emerald-100 space-y-1">
                         <p className="font-semibold text-emerald-400">✓ Datos extraídos por OCR</p>
+                        <p>Origen: <span className="font-semibold">
+                          {ocrDetectedSource === 'binance'
+                            ? 'Binance (USDT)'
+                            : ocrDetectedSource === 'banco'
+                              ? 'Transferencia bancaria (VES)'
+                              : 'No detectado'}
+                        </span></p>
                         <p>Monto: <span className="font-semibold">Bs {Number(ocrForm.ocrExtracted.monto || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></p>
                         <p>Banco emisor: <span className="font-semibold">{ocrForm.ocrExtracted.banco_emisor || ocrForm.ocrExtracted.bancoOrigen || 'Desconocido'}</span></p>
                         <p>Referencia: <span className="font-semibold">{ocrForm.ocrExtracted.referencia || 'N/A'}</span></p>
@@ -5666,7 +5929,7 @@ export default function CrediFluxApp() {
                 </div>
 
                 {/* Tabla de Transacciones con Filtros y Ordenamiento */}
-                <div className={`lg:col-span-2 p-6 rounded-3xl border flex flex-col justify-between ${themeDark ? 'bg-slate-900/80 border-slate-800' : 'bg-white border-slate-200'}`}>
+                <div className={`lg:col-span-3 p-4 rounded-2xl border flex flex-col justify-between ${themeDark ? 'bg-slate-900/80 border-slate-800' : 'bg-white border-slate-200'}`}>
                   <div>
                     <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4">
                       <h3 className="font-bold text-base text-slate-200 flex items-center gap-2">
@@ -5738,6 +6001,8 @@ export default function CrediFluxApp() {
                                 Monto USD {txSortField === 'amountUSD' && (txSortDir === 'asc' ? '↑' : '↓')}
                               </button>
                             </th>
+                            <th className="py-3 px-3 text-right">Tasa P2P</th>
+                            <th className="py-3 px-3">Cliente</th>
                             <th className="py-3 px-3 text-center">Capture</th>
                             <th className="py-3 px-3 text-center">Acción</th>
                           </tr>
@@ -5745,7 +6010,7 @@ export default function CrediFluxApp() {
                         <tbody className="divide-y divide-slate-800 text-slate-300">
                           {sortedTxs.length === 0 ? (
                             <tr>
-                              <td colSpan="8" className="py-8 text-center text-slate-400">
+                              <td colSpan="10" className="py-8 text-center text-slate-400">
                                 No se encontraron transacciones registradas.
                               </td>
                             </tr>
@@ -5760,6 +6025,7 @@ export default function CrediFluxApp() {
                               const displayUSD = tx.amountUSD !== undefined
                                 ? Number(tx.amountUSD)
                                 : Number(tx.amount || 0);
+                              const p2pRate = Number(tx.metadata?.operationRate ?? tx.metadata?.p2pRate) || 0;
 
                               return (
                                 <tr key={tx.id} className="hover:bg-slate-800/40 transition-colors">
@@ -5783,6 +6049,14 @@ export default function CrediFluxApp() {
                                   </td>
                                   <td className="py-3 px-3 text-right font-bold text-slate-200 whitespace-nowrap">
                                     ${displayUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                  </td>
+                                  <td className="py-3 px-3 text-right font-semibold text-slate-300 whitespace-nowrap">
+                                    {p2pRate > 0
+                                      ? `${p2pRate.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} Bs`
+                                      : '—'}
+                                  </td>
+                                  <td className="py-3 px-3 text-slate-300 whitespace-nowrap">
+                                    {String(tx.metadata?.counterpartyAlias || tx.rawOcr?.counterpartyAlias || '').trim() || '—'}
                                   </td>
                                   <td className="py-3 px-3 text-center whitespace-nowrap">
                                     {tx.receiptUrl ? (
@@ -5934,6 +6208,154 @@ export default function CrediFluxApp() {
                   </div>
                 </div>
               )}
+
+              {capitalP2PModal.open && (() => {
+                const capitalTxs = (ecommerceData.transactions || [])
+                  .filter(tx => tx?.metadata?.channel === CAPITAL_P2P_CHANNEL)
+                  .slice()
+                  .sort((a, b) => String(b.date || b.createdAt || '').localeCompare(String(a.date || a.createdAt || '')));
+                const totalCapital = Number(capitalTxs
+                  .reduce((sum, tx) => sum + (Number(tx.amountUSD) || Number(tx.amount) || 0), 0)
+                  .toFixed(2));
+                const formatCapitalDate = (tx) => {
+                  const raw = tx.date || (tx.createdAt || '').slice(0, 10);
+                  if (!raw) return '—';
+                  const date = new Date(`${String(raw).slice(0, 10)}T00:00:00`);
+                  if (Number.isNaN(date.getTime())) return String(raw);
+                  return date.toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+                };
+                const isEditing = capitalP2PModal.mode === 'edit';
+
+                return (
+                  <div role="dialog" aria-modal="true" aria-label="Registro Capital P2P" tabIndex={-1} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+                    <div className={`w-full max-w-3xl ${settingsModalCls} border rounded-3xl p-5 shadow-2xl max-h-[90dvh] overflow-y-auto`}>
+                      <div className={`flex items-center justify-between pb-4 border-b ${settingsModalBorderCls}`}>
+                        <div>
+                          <h3 className="font-bold text-base text-slate-200">Registro Capital P2P</h3>
+                          <p className="mt-1 text-xs text-slate-400">
+                            Capital total registrado: <span className="font-bold text-indigo-300">${totalCapital.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                          </p>
+                        </div>
+                        <button type="button" onClick={closeCapitalP2PModal} className="p-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-white">
+                          <X className="w-5 h-5" />
+                        </button>
+                      </div>
+
+                      <form className="mt-4 space-y-4" onSubmit={handleSaveCapitalP2P}>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div>
+                            <label htmlFor="capital-p2p-amount" className="block text-slate-300 font-semibold mb-1 text-xs">Monto de capital (USD)</label>
+                            <input
+                              id="capital-p2p-amount"
+                              type="number"
+                              min="0.01"
+                              step="0.01"
+                              required
+                              value={capitalP2PForm.amount}
+                              onChange={(e) => setCapitalP2PForm(prev => ({ ...prev, amount: e.target.value }))}
+                              className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30 ${settingsFieldTheme}`}
+                              placeholder="0.00"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="capital-p2p-date" className="block text-slate-300 font-semibold mb-1 text-xs">Fecha</label>
+                            <input
+                              id="capital-p2p-date"
+                              type="date"
+                              required
+                              value={capitalP2PForm.date}
+                              onChange={(e) => setCapitalP2PForm(prev => ({ ...prev, date: e.target.value }))}
+                              className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30 ${settingsFieldTheme}`}
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <label htmlFor="capital-p2p-note" className="block text-slate-300 font-semibold mb-1 text-xs">Nota (opcional)</label>
+                          <input
+                            id="capital-p2p-note"
+                            type="text"
+                            maxLength={200}
+                            value={capitalP2PForm.note}
+                            onChange={(e) => setCapitalP2PForm(prev => ({ ...prev, note: e.target.value }))}
+                            className={`w-full px-3 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30 ${settingsFieldTheme}`}
+                            placeholder="Detalle del capital"
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2 pt-1">
+                          {isEditing && (
+                            <button
+                              type="button"
+                              onClick={() => { setCapitalP2PForm(createEmptyCapitalP2PForm()); setCapitalP2PModal({ open: true, mode: 'create', id: null }); }}
+                              className="px-3 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-300 text-xs font-semibold"
+                            >
+                              Cancelar edición
+                            </button>
+                          )}
+                          <button type="submit" disabled={capitalP2PSaving} className="px-4 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-600 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-2">
+                            {capitalP2PSaving && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                            {capitalP2PSaving ? 'Guardando…' : (isEditing ? 'Guardar cambios' : 'Registrar')}
+                          </button>
+                        </div>
+                      </form>
+
+                      <div className="mt-5 border-t border-slate-800 pt-4">
+                        <p className="mb-2 text-[10px] font-semibold uppercase tracking-wide text-slate-400">Capitales registrados</p>
+                        {capitalTxs.length === 0 ? (
+                          <p className="rounded-xl border border-slate-800 bg-slate-900/40 px-3 py-4 text-center text-xs text-slate-400">
+                            Aún no hay capital P2P registrado.
+                          </p>
+                        ) : (
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-xs">
+                              <thead>
+                                <tr className="border-b border-slate-800 text-left text-[10px] uppercase tracking-wide text-slate-500">
+                                  <th className="px-2 py-2">Fecha</th>
+                                  <th className="px-2 py-2 text-right">Monto (USD)</th>
+                                  <th className="px-2 py-2">Nota</th>
+                                  <th className="px-2 py-2 text-right">Acciones</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {capitalTxs.map((tx) => (
+                                  <tr key={tx.id} className="border-b border-slate-800/60 last:border-0">
+                                    <td className="px-2 py-2 text-slate-300 whitespace-nowrap">{formatCapitalDate(tx)}</td>
+                                    <td className="px-2 py-2 text-right font-bold tabular-nums text-indigo-300">
+                                      ${(Number(tx.amountUSD) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </td>
+                                    <td className="px-2 py-2 text-slate-400">{tx.metadata?.note || '—'}</td>
+                                    <td className="px-2 py-2">
+                                      <div className="flex items-center justify-end gap-1">
+                                        <button
+                                          type="button"
+                                          onClick={() => openEditCapitalP2P(tx)}
+                                          title="Editar capital"
+                                          className="p-1.5 min-h-[32px] min-w-[32px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-indigo-300 hover:bg-indigo-500/10"
+                                        >
+                                          <Edit3 className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDeleteCapitalP2P(tx.id)}
+                                          disabled={capitalP2PDeletingId === tx.id}
+                                          title="Eliminar capital"
+                                          className="p-1.5 min-h-[32px] min-w-[32px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 disabled:opacity-60"
+                                        >
+                                          {capitalP2PDeletingId === tx.id ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                                        </button>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {showChangeHistory && (() => {
                 const changeProfit = (tx) => {

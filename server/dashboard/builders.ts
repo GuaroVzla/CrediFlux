@@ -371,9 +371,9 @@ export function buildEcommerceBody(
     });
   }
 
-  // Los registros de cambio no son compras/ventas operativas: no deben inflar
-  // los totales del resumen P2P.
-  const totalsTxs = transactions.filter((t: any) => t?.metadata?.channel !== 'change');
+  // Los registros de cambio y de capital P2P no son compras/ventas operativas:
+  // no deben inflar los totales del resumen P2P.
+  const totalsTxs = transactions.filter((t: any) => t?.metadata?.channel !== 'change' && t?.metadata?.channel !== 'capital_p2p');
 
   const totalPurchasesBs = totalsTxs
     .filter((t: any) => t.type === 'compra')

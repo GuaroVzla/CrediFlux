@@ -327,6 +327,36 @@ describe('M-003: POST /api/ecommerce-handler — validación antes de OCR y pers
     expect(scope.saveCount).toBe(0)
   })
 
+  it('registra capital P2P sin pasar por OCR', async () => {
+    const response = await POST(requestWith({
+      capitalP2P: 'true',
+      amountUSD: '1500',
+      date: '2026-12-04',
+      note: 'Fondo inicial',
+    }))
+
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.transaction).toMatchObject({
+      userId: 'usr_1',
+      type: 'venta',
+      amountBs: 0,
+      amountUSD: 1500,
+      ocrProvider: 'Capital P2P',
+      metadata: { channel: 'capital_p2p', note: 'Fondo inicial' },
+    })
+    expect(scope.saveCount).toBe(1)
+    expect(parseReceiptWithAI).not.toHaveBeenCalled()
+  })
+
+  it('rechaza un capital P2P con monto inválido', async () => {
+    const response = await POST(requestWith({ capitalP2P: 'true', amountUSD: '0', date: '2026-12-04' }))
+
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ success: false, code: 'INVALID_CAPITAL_AMOUNT' })
+    expect(scope.saveCount).toBe(0)
+  })
+
   it('devuelve 503 con mensaje del administrador si no hay motor OCR global configurado', async () => {
     scope.ocrConfigured = false
 
@@ -402,6 +432,114 @@ describe('M-003: POST /api/ecommerce-handler — validación antes de OCR y pers
     expect(parseArgs.registeredPatterns[0].id).toBe('pat-admin-1')
     expect(response.status).toBe(200)
   })
+
+  const bankOcrResult = {
+    success: true,
+    provider: 'Tesseract.js (Motor Local)',
+    data: {
+      monto: 5200,
+      fecha: '2026-06-15',
+      referencia: '123456789',
+      bancoOrigen: 'Banesco',
+      bancoDestino: 'Desconocido',
+      origenComprobante: 'banco',
+    },
+  }
+
+  const binanceOcrResult = {
+    success: true,
+    provider: 'Tesseract.js (Motor Local)',
+    data: {
+      monto: 220000,
+      montoUsdt: 201.43,
+      fecha: '2026-06-15',
+      referencia: 'BIN-123',
+      bancoOrigen: 'Binance Venta',
+      bancoDestino: 'Desconocido',
+      origenComprobante: 'binance',
+    },
+  }
+
+  it('exige Monto USD en comprobantes bancarios y no persiste sin él', async () => {
+    vi.mocked(parseReceiptWithAI).mockResolvedValueOnce(bankOcrResult as any)
+
+    const response = await POST(requestWith({ receiptFile: imageFile, bcvRate: '40' }))
+
+    expect(response.status).toBe(422)
+    const body: any = await response.json()
+    expect(body).toMatchObject({ success: false, code: 'AMOUNT_USD_REQUIRED' })
+    expect(body.ocr.data.origenComprobante).toBe('banco')
+    expect(scope.saveCount).toBe(0)
+  })
+
+  it('calcula la Tasa P2P como Monto Bs / Monto USD en comprobantes bancarios', async () => {
+    vi.mocked(parseReceiptWithAI).mockResolvedValueOnce(bankOcrResult as any)
+
+    const response = await POST(requestWith({
+      receiptFile: imageFile,
+      bcvRate: '40',
+      amountUsd: '100',
+    }))
+
+    expect(response.status).toBe(200)
+    const body: any = await response.json()
+    expect(body.transaction).toMatchObject({
+      amountBs: 5200,
+      amountUSD: 100,
+      metadata: {
+        receiptSource: 'banco',
+        operationRate: 52,
+        quantityUsd: 100,
+      },
+    })
+    expect(scope.saveCount).toBe(1)
+  })
+
+  it('usa la cantidad de USDT del comprobante Binance como Monto USD', async () => {
+    vi.mocked(parseReceiptWithAI).mockResolvedValueOnce(binanceOcrResult as any)
+
+    const response = await POST(requestWith({ receiptFile: imageFile, bcvRate: '40' }))
+
+    expect(response.status).toBe(200)
+    const body: any = await response.json()
+    expect(body.transaction).toMatchObject({
+      amountBs: 220000,
+      amountUSD: 201.43,
+      metadata: {
+        receiptSource: 'binance',
+        operationRate: 1092.1908,
+        quantityUsd: 201.43,
+      },
+    })
+    expect(scope.saveCount).toBe(1)
+  })
+
+  it('sin USDT legible en Binance cae al equivalente BCV', async () => {
+    vi.mocked(parseReceiptWithAI).mockResolvedValueOnce({
+      ...binanceOcrResult,
+      data: { ...binanceOcrResult.data, montoUsdt: 0 },
+    } as any)
+
+    const response = await POST(requestWith({ receiptFile: imageFile, bcvRate: '1100' }))
+
+    expect(response.status).toBe(200)
+    const body: any = await response.json()
+    expect(body.transaction).toMatchObject({ amountBs: 220000, amountUSD: 200 })
+  })
+
+  it('rechaza un Monto USD inválido', async () => {
+    vi.mocked(parseReceiptWithAI).mockResolvedValueOnce(bankOcrResult as any)
+
+    const response = await POST(requestWith({
+      receiptFile: imageFile,
+      bcvRate: '40',
+      amountUsd: 'abc',
+    }))
+
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ success: false, code: 'INVALID_AMOUNT_USD' })
+    expect(scope.saveCount).toBe(0)
+  })
 })
 
 describe('M-003: PATCH /api/ecommerce-handler — corregir tasa P2P en registros OCR', () => {
@@ -473,5 +611,35 @@ describe('M-003: PATCH /api/ecommerce-handler — corregir tasa P2P en registros
     expect(response.status).toBe(403)
     expect(await response.json()).toMatchObject({ success: false, code: 'NOT_EDITABLE_RECORD' })
     expect(scope.saveCount).toBe(0)
+  })
+
+  it('edita un capital P2P sin exigir Bs ni tasa BCV', async () => {
+    scope.ecommerce = [{
+      id: 'cap_1',
+      userId: 'usr_1',
+      type: 'venta',
+      date: '2026-12-01',
+      amountBs: 0,
+      amountUSD: 1000,
+      ocrProvider: 'Capital P2P',
+      metadata: { channel: 'capital_p2p', note: 'Inicial' },
+    }]
+
+    const response = await PATCH(patchWith({
+      id: 'cap_1',
+      capitalP2P: true,
+      amountUSD: 1250.5,
+      date: '2026-12-04',
+      note: 'Ajuste de capital',
+    }))
+
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.transaction).toMatchObject({
+      amountUSD: 1250.5,
+      date: '2026-12-04',
+      metadata: { channel: 'capital_p2p', note: 'Ajuste de capital' },
+    })
+    expect(scope.saveCount).toBe(1)
   })
 })

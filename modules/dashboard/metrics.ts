@@ -100,7 +100,7 @@ export function computeDashboardMetrics(input: DashboardMetricsInput) {
   const isPhysicalEcom = (t: any) => t?.metadata?.channel === 'physical' || t?.ocrProvider === 'Fisico';
   const isChangeEcom = (t: any) => t?.metadata?.channel === 'change';
   const filteredEcomTxsAll = ecommerceTransactions.filter((t: any) => inDashPeriod(t.date || t.createdAt));
-  const filteredEcomTxs = filteredEcomTxsAll.filter((t: any) => !isPhysicalEcom(t) && !isChangeEcom(t));
+  const filteredEcomTxs = filteredEcomTxsAll.filter((t: any) => !isPhysicalEcom(t) && !isChangeEcom(t) && t?.metadata?.channel !== 'capital_p2p');
   const filteredChangeEcomTxs = filteredEcomTxsAll.filter((t: any) => isChangeEcom(t));
   const filteredLoansMoney = loans.filter(
     (l: any) => l && l.type === 'dinero' && inDashPeriod(l.createdAt || l.startDate),
@@ -223,7 +223,7 @@ export function computeDashboardMetrics(input: DashboardMetricsInput) {
     .reduce((sum: number, value) => sum + Math.max(0, Number(value) || 0), 0);
   const inventarioUsd = products
     .reduce((sum: number, p: any) => sum + Math.max(0, Number(p.costPrice) || 0) * Math.max(0, Number(p.stock) || 0), 0);
-  const ecomOperationalTxs = ecommerceTransactions.filter((t: any) => !isPhysicalEcom(t) && !isChangeEcom(t));
+  const ecomOperationalTxs = ecommerceTransactions.filter((t: any) => !isPhysicalEcom(t) && !isChangeEcom(t) && t?.metadata?.channel !== 'capital_p2p');
   const comprasEcomAcumuladasUsd = ecomOperationalTxs
     .filter((t: any) => t?.type === 'compra')
     .reduce((sum: number, t: any) => sum + Math.max(0, Number(t.amountUSD) || 0), 0);
