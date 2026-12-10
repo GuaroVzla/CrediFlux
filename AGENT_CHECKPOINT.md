@@ -4,8 +4,8 @@
 
 ## Estado actual
 - **ID / tarea:** `CREDIFLUX-ECOM-RENAME-TX-LOG`
-- **Actualizado:** 2026-12-09T02:40:00+00:00 · **Modelo/agente:** DeepSeek V4.1 Flash Free (opencode)
-- **Estado general:** `completado` (sin commit)
+- **Actualizado:** 2026-12-09T22:43:00-04:00 · **Modelo/agente:** gpt-5.4-mini (opencode)
+- **Estado general:** `completado` (commit pusheado y desplegado)
 
 ### Plan tarea actual
 | # | Paso | Estado | Artefacto / resultado |
@@ -39,9 +39,10 @@
 | 27 | Verificación final | completado | `tsc --noEmit` OK; suite completa 53 archivos / 413 tests OK |
 | 28 | Capital P2P = capital registrado + KPI amarillo (Ganancia P2P + Cambios) | completado | `app/page.jsx`: `calcCapitalP2PUSD = calcCapitalP2PRegisteredUSD (histórico) + calcGananciaP2PCambiosUSD (KPI ámbar del período)`; eliminado el bloque anual; test actualizado |
 | 29 | Verificación | completado | `tsc --noEmit` OK; suite completa 413 tests OK |
+| 30 | Actualizar local/remoto/GitHub/Supabase/Vercel | completado | Commit `f72e9` (`feat(ecommerce): capital P2P con KPI amber, USD por fila BCV y ajustes de tabla/OCR`) pusheado a `origin/main` (GitHub). Supabase remoto `vcsfrmmntmljeikidbkh` verificado: migraciones locales/remotas alineadas (hasta `20261202000100`), conexión OK, correcciones `c2a84ec8/63433b43/21775dff` presentes. Vercel producción `crediflux-app` desplegado (Ready): https://crediflux-app.vercel.app (deploy `crediflux-et8yme9rt-oswaldo-serrano.vercel.app`, HTTP 200). |
 
 ## Próximo paso inmediato (Next Action)
-- Ninguno. Cambio en árbol local verificado; pendiente commit/despliegue cuando se solicite.
+- Ninguno. Local, GitHub, Supabase y Vercel sincronizados.
 
 ## Historial
 - `CREDIFLUX-ECOM-BINANCE-CLIENTE` (alias contraparte + columna Cliente): completado 2026-12-06T04:25:00+00:00
