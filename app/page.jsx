@@ -473,8 +473,11 @@ export default function CrediFluxApp() {
   // Transactions table filters & sort
   const [txSearch, setTxSearch] = useState('');
   const [txTypeFilter, setTxTypeFilter] = useState('todos');
-  const [txSortField, setTxSortField] = useState('createdAt');
-  const [txSortDir, setTxSortDir] = useState('asc');
+  const [txStartDate, setTxStartDate] = useState(() => todayLocalIso());
+  const [txEndDate, setTxEndDate] = useState(() => todayLocalIso());
+  const [txQuickEdit, setTxQuickEdit] = useState({ open: false, saving: false, id: null, type: 'compra', amountUSD: '' });
+  const [txSortField, setTxSortField] = useState('date');
+  const [txSortDir, setTxSortDir] = useState('desc');
 
   // Calculations module
   const [calcPeriod, setCalcPeriod] = useState('month');
@@ -556,7 +559,7 @@ export default function CrediFluxApp() {
   const loanPagingController = usePaginationController(10, `${debouncedLoanSearch}|${debtorStatusFilter}`);
   const clientPagingController = usePaginationController(10, debouncedClientSearch);
   const productPagingController = usePaginationController(10, debouncedProductSearch);
-  const txPagingController = usePaginationController(10, `${debouncedTxSearch}|${txTypeFilter}`);
+  const txPagingController = usePaginationController(10, `${debouncedTxSearch}|${txTypeFilter}|${txStartDate}|${txEndDate}`);
   const historyPagingController = usePaginationController(10, debouncedHistorySearch);
   const blacklistPagingController = usePaginationController(10, debouncedBlacklistSearch);
   const patternPagingController = usePaginationController(10);
@@ -1948,27 +1951,6 @@ export default function CrediFluxApp() {
     setManualRecord({ ...createEmptyManualRecord(), open: true });
   };
 
-  // Edita únicamente registros creados manualmente.
-  const openEditManualRecord = (tx) => {
-    const bcvRateUsed = Number(tx.bcvRate) || Number(dolarRates?.oficial) || 0;
-    const amountBsValue = tx.amountBs !== undefined
-      ? Number(tx.amountBs)
-      : (Number(tx.amount || 0) * bcvRateUsed);
-    setManualRecord({
-      ...createEmptyManualRecord(),
-      open: true,
-      mode: 'edit',
-      id: tx.id,
-      type: tx.type === 'venta' ? 'venta' : 'compra',
-      bankOrigin: tx.bankOrigin || tx.bank || '',
-      reference: tx.reference || '',
-      amountBs: Number.isFinite(amountBsValue) ? String(Number(amountBsValue.toFixed(2))) : '',
-      operationRate: Number(tx.metadata?.operationRate) > 0 ? String(tx.metadata.operationRate) : '',
-      feeBs: Number(tx.metadata?.feeBs) > 0 ? String(tx.metadata.feeBs) : '',
-      date: String(tx.date || '').slice(0, 10) || todayLocalIso()
-    });
-  };
-
   const closeManualRecord = () => {
     setManualRecord(prev => ({ ...prev, open: false, saving: false }));
   };
@@ -2057,6 +2039,70 @@ export default function CrediFluxApp() {
       notify('Error de red al guardar el registro manual. Inténtalo de nuevo.', 'error');
     } finally {
       setManualRecord(prev => ({ ...prev, saving: false }));
+    }
+  };
+
+  // Edición rápida de una transacción: Tipo (compra/venta) y Monto USD.
+  const openTxQuickEdit = (tx) => {
+    if (!tx) return;
+    const amountUSD = Number(tx.amountUSD !== undefined ? tx.amountUSD : tx.amount) || 0;
+    setTxQuickEdit({
+      open: true,
+      saving: false,
+      id: tx.id,
+      type: tx.type === 'venta' ? 'venta' : 'compra',
+      amountUSD: amountUSD > 0 ? String(amountUSD.toFixed(2)) : ''
+    });
+  };
+
+  const closeTxQuickEdit = () => {
+    setTxQuickEdit(prev => ({ ...prev, open: false, saving: false }));
+  };
+
+  const handleTxQuickEditSubmit = async (e) => {
+    e.preventDefault();
+    if (!currentUser || !txQuickEdit.id) return;
+    if (checkIsExpired(currentUser)) {
+      notify(SUPPORT_CONTACT_TEXT, 'error');
+      return;
+    }
+    const amountUSD = Number(txQuickEdit.amountUSD);
+    if (!Number.isFinite(amountUSD) || amountUSD <= 0) {
+      notify('Ingresa un monto USD válido mayor a cero.', 'error');
+      return;
+    }
+
+    setTxQuickEdit(prev => ({ ...prev, saving: true }));
+    try {
+      const res = await fetch('/api/ecommerce', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-user-id': currentUser.id
+        },
+        body: JSON.stringify({
+          id: txQuickEdit.id,
+          quickEdit: true,
+          type: txQuickEdit.type,
+          amountUSD
+        })
+      });
+      const data = await res.json().catch(() => null);
+      if (data?.licenseExpired) {
+        notify(SUPPORT_CONTACT_TEXT, 'error');
+        return;
+      }
+      if (!data?.success) {
+        notify(data?.error || 'No se pudo actualizar la transacción.', 'error');
+        return;
+      }
+      notify('Transacción actualizada correctamente.');
+      setTxQuickEdit({ open: false, saving: false, id: null, type: 'compra', amountUSD: '' });
+      fetchAllData();
+    } catch (err) {
+      notify('Error de red al actualizar la transacción. Inténtalo de nuevo.', 'error');
+    } finally {
+      setTxQuickEdit(prev => ({ ...prev, saving: false }));
     }
   };
 
@@ -5344,6 +5390,9 @@ export default function CrediFluxApp() {
           const filteredTxs = (ecommerceData.transactions || []).filter(tx => {
             if (tx?.metadata?.channel === 'physical' || tx?.metadata?.channel === 'change' || tx?.metadata?.channel === CAPITAL_P2P_CHANNEL || tx?.ocrProvider === 'Fisico') return false;
             const matchesType = txTypeFilter === 'todos' ? true : tx.type === txTypeFilter;
+            const txDate = String(tx.date || (tx.createdAt || '').slice(0, 10)).slice(0, 10);
+            if (txStartDate && (!txDate || txDate < txStartDate)) return false;
+            if (txEndDate && (!txDate || txDate > txEndDate)) return false;
             const searchLower = debouncedTxSearch.toLowerCase().trim();
             if (!searchLower) return matchesType;
             const refMatch = (tx.reference || '').toLowerCase().includes(searchLower);
@@ -5365,8 +5414,8 @@ export default function CrediFluxApp() {
           const sortedTxs = [...filteredTxs].sort((a, b) => {
             let valA, valB;
             if (txSortField === 'date') {
-              valA = a.date || '';
-              valB = b.date || '';
+              valA = a.date || (a.createdAt || '').slice(0, 10);
+              valB = b.date || (b.createdAt || '').slice(0, 10);
             } else if (txSortField === 'amountBs') {
               valA = Number(a.amountBs) || 0;
               valB = Number(b.amountBs) || 0;
@@ -5452,6 +5501,26 @@ export default function CrediFluxApp() {
             return Number(dolarRates?.oficial) || 0;
           };
 
+          // Equivalente USD de los KPIs "Compras en Bs" y "Ventas en Bs".
+          // Se convierte CADA fila con la tasa BCV de su propia fecha
+          // (monto_bs / tasa_bcv_fecha_registro) y luego se suman los
+          // resultados. Nunca se divide el total acumulado en Bs entre una
+          // tasa actual o promedio.
+          const bsToUsdAtTransactionDate = (tx) => {
+            const amountBs = Number(tx.amountBs) || 0;
+            const rate = resolveTxBcvRate(tx);
+            if (!(amountBs > 0) || !(rate > 0)) return 0;
+            return amountBs / rate;
+          };
+          const calcComprasBsUSD = Number(calcEcomTransactions
+            .filter(t => t.type === 'compra')
+            .reduce((sum, t) => sum + bsToUsdAtTransactionDate(t), 0)
+            .toFixed(2));
+          const calcVentasBsUSD = Number(calcEcomTransactions
+            .filter(t => t.type === 'venta')
+            .reduce((sum, t) => sum + bsToUsdAtTransactionDate(t), 0)
+            .toFixed(2));
+
           // GANANCIA P2P: variación del capital P2P (compras − ventas). Si se
           // vende más USDT del que se compra, el capital baja y la ganancia es
           // negativa, aunque el flujo de ventas sea mayor. Solo operaciones
@@ -5468,34 +5537,28 @@ export default function CrediFluxApp() {
 
           // Ganancia Cambios: suma de la ganancia neta de cada cambio activo
           // (monto de cambio × porcentaje / 100).
-          const calcCambiosUSD = Number(calcChangeTransactions.reduce((sum, t) => {
+          const changeProfitUsd = (t) => {
             const fallback = (Number(t.amountUSD) || 0) * (Number(t.metadata?.percentage) || 0) / 100;
             const profit = Number(t.metadata?.profitUsd);
-            return sum + (Number.isFinite(profit) ? profit : Number(fallback.toFixed(2)));
+            return Number.isFinite(profit) ? profit : Number(fallback.toFixed(2));
+          };
+          const calcCambiosUSD = Number(calcChangeTransactions.reduce((sum, t) => {
+            return sum + changeProfitUsd(t);
           }, 0).toFixed(2));
 
           // Ganancia P2P + Cambios: suma de la ganancia P2P (ventas − compras)
           // y la ganancia por cambios, ambas en USD.
           const calcGananciaP2PCambiosUSD = calcGananciasUSD + calcCambiosUSD;
 
-          // CAPITAL P2P = capital registrado + compras USDT − ventas USDT.
-          // Se calcula sobre todo el histórico (incluye de inmediato lo que
-          // registre el escáner OCR), sin depender del período seleccionado.
+          // CAPITAL P2P = capital registrado (histórico) + KPI amarillo
+          // "Ganancia P2P + Cambios" del período seleccionado en Resumen
+          // Financiero. El capital registrado no depende del período; el KPI
+          // sí cambia con Día/Semana/Mes/Año.
           const capitalP2pTxs = (ecommerceData.transactions || []).filter(tx => isCapitalP2pTx(tx));
           const calcCapitalP2PRegisteredUSD = Number(capitalP2pTxs
             .reduce((sum, t) => sum + (Number(t.amountUSD) || Number(t.amount) || 0), 0)
             .toFixed(2));
-          const operationalCapitalTxs = (ecommerceData.transactions || [])
-            .filter(tx => !isPhysicalTx(tx) && !isChangeTx(tx) && !isCapitalP2pTx(tx));
-          const calcCapitalP2PComprasUSD = Number(operationalCapitalTxs
-            .filter(t => t.type === 'compra')
-            .reduce((sum, t) => sum + (Number(t.amountUSD) || Number(t.amount) || 0), 0)
-            .toFixed(2));
-          const calcCapitalP2PVentasUSD = Number(operationalCapitalTxs
-            .filter(t => t.type === 'venta')
-            .reduce((sum, t) => sum + (Number(t.amountUSD) || Number(t.amount) || 0), 0)
-            .toFixed(2));
-          const calcCapitalP2PUSD = Number((calcCapitalP2PRegisteredUSD + calcCapitalP2PComprasUSD - calcCapitalP2PVentasUSD).toFixed(2));
+          const calcCapitalP2PUSD = Number((calcCapitalP2PRegisteredUSD + calcGananciaP2PCambiosUSD).toFixed(2));
 
           return (
             <div className="space-y-8">
@@ -5520,11 +5583,8 @@ export default function CrediFluxApp() {
                   <div>
                     <h3 className="font-bold text-lg text-slate-200 flex items-center gap-2">
                       <PieChart className="w-5 h-5 text-emerald-400" />
-                      Módulo de Cálculos & Resumen Financiero
+                      Resumen Financiero
                     </h3>
-                    <p className="text-xs text-slate-400">
-                      Totales y balance expresados en Bolívares (Bs) y Dólares (USD). La Ganancia P2P refleja la variación del capital (compras − ventas); el monto en Bs usa la tasa BCV del día de cada transacción.
-                    </p>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-start gap-2 md:flex-nowrap md:justify-end">
@@ -5631,7 +5691,7 @@ export default function CrediFluxApp() {
                         {calcComprasBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-sm font-semibold text-rose-400">Bs</span>
                       </div>
                       <div className="text-sm font-bold text-slate-400">
-                        ${calcComprasUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} <span className="text-xs font-normal text-slate-400">USD</span>
+                        ${calcComprasBsUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} <span className="text-xs font-normal text-slate-400">USD</span>
                       </div>
                     </div>
                   </div>
@@ -5647,7 +5707,7 @@ export default function CrediFluxApp() {
                         {calcVentasBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-sm font-semibold text-emerald-400">Bs</span>
                       </div>
                       <div className="text-sm font-bold text-slate-400">
-                        ${calcVentasUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} <span className="text-xs font-normal text-slate-400">USD</span>
+                        ${calcVentasBsUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} <span className="text-xs font-normal text-slate-400">USD</span>
                       </div>
                     </div>
                   </div>
@@ -5703,7 +5763,7 @@ export default function CrediFluxApp() {
                     </div>
                   </div>
 
-                  {/* Capital P2P: capital registrado + compras − ventas */}
+                  {/* Capital P2P: capital registrado + KPI amarillo Ganancia P2P + Cambios */}
                   <div className={`p-5 rounded-2xl border ${calcCapitalP2PUSD >= 0 ? 'bg-indigo-500/10 border-indigo-500/30' : 'bg-rose-500/10 border-rose-500/30'}`}>
                     <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide mb-2">
                       <span className={calcCapitalP2PUSD >= 0 ? 'text-indigo-400' : 'text-rose-400'}>CAPITAL P2P</span>
@@ -5714,13 +5774,21 @@ export default function CrediFluxApp() {
                         ${calcCapitalP2PUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-sm font-semibold">USD</span>
                       </div>
                       <div className="text-sm font-bold text-slate-400">
-                        Registrado + compras − ventas <span className="text-xs font-normal text-slate-400">(USD)</span>
+                        Ganancias P2P - Cambios
                       </div>
                     </div>
                   </div>
                 </div>
 
                 <div className="mt-5 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={openCapitalP2PModal}
+                    className="inline-flex items-center gap-2.5 px-6 py-3 rounded-xl bg-indigo-500 hover:bg-indigo-600 text-white text-sm font-extrabold shadow-lg shadow-indigo-500/20 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/50"
+                  >
+                    <Wallet className="w-5 h-5" />
+                    Registro Capital P2P
+                  </button>
                   <button
                     type="button"
                     onClick={() => { setChangeForm(createEmptyChangeForm()); setChangeModal({ open: true }); }}
@@ -5731,11 +5799,11 @@ export default function CrediFluxApp() {
                   </button>
                   <button
                     type="button"
-                    onClick={openCapitalP2PModal}
-                    className="inline-flex items-center gap-2.5 px-6 py-3 rounded-xl bg-indigo-500 hover:bg-indigo-600 text-white text-sm font-extrabold shadow-lg shadow-indigo-500/20 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/50"
+                    onClick={() => setShowChangeHistory(true)}
+                    className="inline-flex items-center gap-2.5 px-6 py-3 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 hover:text-white hover:border-emerald-500/40 text-sm font-extrabold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
                   >
-                    <Wallet className="w-5 h-5" />
-                    Registro Capital P2P
+                    <History className="w-5 h-5" />
+                    Historial de Cambios
                   </button>
 
                   {(() => {
@@ -5934,11 +6002,11 @@ export default function CrediFluxApp() {
                     <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4">
                       <h3 className="font-bold text-base text-slate-200 flex items-center gap-2">
                         <FileText className="w-4 h-4 text-emerald-400" />
-                        Registro Cronológico de Transacciones
+                        Registros de Transacciones
                       </h3>
 
                       {/* Filtros: Búsqueda y Tipo (VENTA/COMPRA) */}
-                      <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                      <div className="flex flex-wrap items-end gap-2 w-full sm:w-auto">
                         <div className="relative flex-1 sm:w-44">
                           <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
                           <input
@@ -5957,15 +6025,35 @@ export default function CrediFluxApp() {
                           className="px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white"
                         >
                           <option value="todos">Todos los Tipos</option>
-                          <option value="venta">VENTA USDT</option>
-                          <option value="compra">COMPRA USDT</option>
+                          <option value="venta">VENTA</option>
+                          <option value="compra">COMPRA</option>
                         </select>
+                        <div>
+                          <label htmlFor="tx-start-date" className="block text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-1">Fecha inicio</label>
+                          <input
+                            id="tx-start-date"
+                            type="date"
+                            value={txStartDate}
+                            onChange={(e) => setTxStartDate(e.target.value)}
+                            className="px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-2"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="tx-end-date" className="block text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-1">Fecha fin</label>
+                          <input
+                            id="tx-end-date"
+                            type="date"
+                            value={txEndDate}
+                            onChange={(e) => setTxEndDate(e.target.value)}
+                            className="px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-2"
+                          />
+                        </div>
                         <button
                           type="button"
-                          onClick={() => setShowChangeHistory(true)}
-                          className="px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-xs text-slate-200 hover:text-white hover:border-emerald-500/40 font-semibold"
+                          onClick={() => { setTxStartDate(todayLocalIso()); setTxEndDate(todayLocalIso()); setTxSearch(''); }}
+                          className="px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-xs text-slate-300 hover:text-white font-semibold"
                         >
-                          Historial de Cambios
+                          Limpiar
                         </button>
                       </div>
                     </div>
@@ -5986,7 +6074,7 @@ export default function CrediFluxApp() {
                                 Banco Emisor {txSortField === 'bankOrigin' && (txSortDir === 'asc' ? '↑' : '↓')}
                               </button>
                             </th>
-                            <th aria-sort={txSortField === 'reference' ? (txSortDir === 'asc' ? 'ascending' : 'descending') : 'none'} className="py-3 px-3">
+                            <th aria-sort={txSortField === 'reference' ? (txSortDir === 'asc' ? 'ascending' : 'descending') : 'none'} className="py-3 px-3 w-[96px]">
                               <button type="button" onClick={() => toggleSort('reference')} className="inline-flex items-center gap-1 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded px-1">
                                 Referencia {txSortField === 'reference' && (txSortDir === 'asc' ? '↑' : '↓')}
                               </button>
@@ -6017,7 +6105,6 @@ export default function CrediFluxApp() {
                           ) : (
                             txPaging.items.map(tx => {
                               const isVenta = tx.type === 'venta';
-                              const isManualTx = tx.manual === true || tx.ocrProvider === 'Manual';
                               const bcvRateUsed = tx.bcvRate || dolarRates?.oficial || 1;
                               const displayBs = tx.amountBs !== undefined
                                 ? Number(tx.amountBs)
@@ -6033,16 +6120,16 @@ export default function CrediFluxApp() {
                                   <td className="py-3 px-2 whitespace-nowrap">
                                     <span className={`px-2 py-0.5 rounded-lg text-xs font-bold ${isVenta ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
                                       }`}>
-                                      {(tx.metadata?.channel === 'physical' || tx.ocrProvider === 'Fisico')
-                                        ? `${isVenta ? 'VENTA' : 'COMPRA'} ${(tx.metadata?.currency || tx.bankOrigin || 'FÍSICA')}`
-                                        : (isVenta ? 'VENTA USDT' : 'COMPRA USDT')}
+                                      {isVenta ? 'VENTA' : 'COMPRA'}
                                     </span>
                                   </td>
                                   <td className="py-3 px-3 font-medium text-slate-200 whitespace-nowrap">
                                     {tx.bankOrigin || tx.bank || 'Desconocido'}
                                   </td>
-                                  <td className="py-3 px-3 font-mono text-slate-400 text-xs whitespace-nowrap">
-                                    {tx.reference || 'N/A'}
+                                  <td className="py-3 px-3 font-mono text-slate-400 text-xs">
+                                    <span className="block max-w-[84px] truncate" title={tx.reference || 'N/A'}>
+                                      {tx.reference || 'N/A'}
+                                    </span>
                                   </td>
                                   <td className={`py-3 px-3 text-right font-extrabold whitespace-nowrap ${isVenta ? 'text-emerald-400' : 'text-rose-400'}`}>
                                     {isVenta ? '+' : '-'}{displayBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs
@@ -6075,16 +6162,14 @@ export default function CrediFluxApp() {
                                   </td>
                                   <td className="py-3 px-3 text-center whitespace-nowrap">
                                     <div className="inline-flex items-center gap-1.5">
-                                      {isManualTx && (
-                                        <button
-                                          type="button"
-                                          onClick={() => openEditManualRecord(tx)}
-                                          title="Editar registro manual"
-                                          className="p-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 hover:text-emerald-400 transition-colors"
-                                        >
-                                          <Edit3 className="w-3.5 h-3.5" />
-                                        </button>
-                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => openTxQuickEdit(tx)}
+                                        title="Editar tipo y monto USD"
+                                        className="p-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 hover:text-sky-300 transition-colors"
+                                      >
+                                        <Edit3 className="w-3.5 h-3.5" />
+                                      </button>
                                       <button
                                         type="button"
                                         onClick={() => handleDeleteEcommerceTransaction(tx.id)}
@@ -6112,6 +6197,59 @@ export default function CrediFluxApp() {
                   </div>
                 </div>
               </div>
+
+              {txQuickEdit.open && (
+                <div role="dialog" aria-modal="true" aria-label="Editar transacción" tabIndex={-1} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+                  <form onSubmit={handleTxQuickEditSubmit} className={`w-full max-w-sm ${settingsModalCls} border rounded-3xl p-5 shadow-2xl`}>
+                    <div className={`flex items-center justify-between pb-3 border-b ${settingsModalBorderCls}`}>
+                      <h3 className="font-bold text-base text-slate-200">Editar transacción</h3>
+                      <button type="button" onClick={closeTxQuickEdit} className="p-1.5 rounded-lg text-slate-400 hover:text-white" aria-label="Cerrar">
+                        <X className="w-5 h-5" />
+                      </button>
+                    </div>
+                    <div className="mt-4 space-y-3">
+                      <div>
+                        <label htmlFor="tx-quick-edit-type" className="block text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-1">Tipo</label>
+                        <select
+                          id="tx-quick-edit-type"
+                          value={txQuickEdit.type}
+                          onChange={(e) => setTxQuickEdit(prev => ({ ...prev, type: e.target.value }))}
+                          className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        >
+                          <option value="compra">COMPRA USDT</option>
+                          <option value="venta">VENTA USDT</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label htmlFor="tx-quick-edit-amount" className="block text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-1">Monto USD</label>
+                        <input
+                          id="tx-quick-edit-amount"
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          inputMode="decimal"
+                          required
+                          value={txQuickEdit.amountUSD}
+                          onChange={(e) => setTxQuickEdit(prev => ({ ...prev, amountUSD: e.target.value }))}
+                          className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                      </div>
+                    </div>
+                    <div className="mt-5 flex items-center justify-end gap-2">
+                      <button type="button" onClick={closeTxQuickEdit} className="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-300 hover:text-white">
+                        Cancelar
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={txQuickEdit.saving}
+                        className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 text-xs font-extrabold disabled:opacity-60 disabled:cursor-not-allowed"
+                      >
+                        {txQuickEdit.saving ? 'Guardando…' : 'Guardar'}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
 
               {changeModal.open && (
                 <div role="dialog" aria-modal="true" aria-label="Registro de Cambios" tabIndex={-1} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">

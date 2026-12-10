@@ -277,6 +277,75 @@ describe('M-004: ocrEngine.js — funciones puras y configuración', () => {
       expect(result.bankMatchSource).toBe('visual-pattern')
     })
 
+    it('ignora un patrón visual de Binance cuando el comprobante es bancario', () => {
+      const text = [
+        'Operación exitosa',
+        'Tipo de operación',
+        'Transferencia a terceros BBVA Provincial',
+        'Monto transferido Bs. 200.000,00',
+        'Banco BANCO PROVINCIAL BANCO UNIVERSAL',
+        'Referencia 123456789',
+      ].join('\n')
+      const patterns = [{ bankName: 'Provincial', keywords: ['provincial'], isActive: true }]
+      const result = structurePlainOcrText(text, patterns, 'Binance Compra')
+      expect(result.bancoOrigen).toBe('Provincial')
+      expect(result.bankMatchSource).toBe('text-pattern')
+    })
+
+    it('conserva el patrón visual de Binance en una captura de Binance', () => {
+      const text = 'Binance P2P\nComprar USDT\nCantidad total 25.79 USDT\nMonto Bs 27.900,00'
+      const result = structurePlainOcrText(text, [], 'Binance Compra')
+      expect(result.bancoOrigen).toBe('Binance Compra')
+      expect(result.bankMatchSource).toBe('visual-pattern')
+    })
+
+    it('no usa el banco del bloque Destino como banco emisor', () => {
+      const text = [
+        'Operación en proceso',
+        'Tipo de operación',
+        'Transferencia a otro banco',
+        'Origen',
+        'CORRIENTE',
+        '1711',
+        'Monto a transferir',
+        'Bs. 66.000,00',
+        'Destino',
+        'Manuel Monterrey',
+        '2073',
+        'Banco',
+        'BANESCO BANCO COMERCIAL, C.A',
+        'Concepto',
+        'Pag',
+      ].join('\n')
+      const patterns = [
+        { bankName: 'Provincial', keywords: ['provincial'], isActive: true },
+        { bankName: 'Banesco', keywords: ['banesco'], isActive: true },
+      ]
+      const result = structurePlainOcrText(text, patterns, 'Binance Compra')
+      expect(result.bancoOrigen).toBe('Desconocido')
+      expect(result.bancoDestino).toBe('Banesco')
+    })
+
+    it('conserva el banco emisor explícito y separa el banco destino', () => {
+      const text = [
+        'Banco: BBVA Provincial',
+        'Monto: Bs. 10.000,00',
+        'Destino',
+        'Jesus Rodriguez',
+        'Banco',
+        'BANESCO BANCO COMERCIAL, C.A',
+        'Concepto',
+        'Pago',
+      ].join('\n')
+      const patterns = [
+        { bankName: 'Provincial', keywords: ['provincial'], isActive: true },
+        { bankName: 'Banesco', keywords: ['banesco'], isActive: true },
+      ]
+      const result = structurePlainOcrText(text, patterns)
+      expect(result.bancoOrigen).toBe('Provincial')
+      expect(result.bancoDestino).toBe('Banesco')
+    })
+
     it('usa la referencia personalizada de un patrón activo coincidente', () => {
       const text = 'Banco: Banesco\nMonto: 100,00\nSecuencia: 987654321'
       const patterns = [{

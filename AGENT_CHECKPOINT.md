@@ -3,22 +3,48 @@
 > Reglas completas: `AGENTS.md` → "Checkpoint de ejecución". Archivo conciso; sin logs.
 
 ## Estado actual
-- **ID / tarea:** `CREDIFLUX-ECOM-BINANCE-CLIENTE`
-- **Actualizado:** 2026-12-06T04:25:00+00:00 · **Modelo/agente:** DeepSeek V4.1 Flash Free (opencode)
+- **ID / tarea:** `CREDIFLUX-ECOM-RENAME-TX-LOG`
+- **Actualizado:** 2026-12-09T02:40:00+00:00 · **Modelo/agente:** DeepSeek V4.1 Flash Free (opencode)
 - **Estado general:** `completado` (sin commit)
 
 ### Plan tarea actual
 | # | Paso | Estado | Artefacto / resultado |
 |---|------|--------|-----------------------|
-| 1 | Extraer alias contraparte Binance | completado | `server/services/ocr.js`: `extractBinanceCounterparty` (Alias comprador/vendedor), en OCR texto/AI + `counterpartyAlias` en data |
-| 2 | Persistir y mostrar columna Cliente | completado | `route.ts`: `metadata.counterpartyAlias` (solo Binance); `app/page.jsx`: columna `Cliente` al final (junto a Tasa P2P) |
-| 3 | Actualizar registro Binance existente | completado | Tx `56936a17…`: `metadata.counterpartyAlias` y `raw_ocr.counterpartyAlias` = `vev` |
-| 4 | Verificación | completado | `tsc --noEmit` OK; ocr 32/32; route+page 48/48 |
+| 1 | Renombrar título de la tabla | completado | `app/page.jsx`: "Registro Cronológico de Transacciones" → "Registros de Transacciones" |
+| 2 | Verificación | completado | `app/page.test.ts` 25/25 OK |
+| 3 | Filtro Fecha inicio/Fecha fin/Limpiar en Registros de Transacciones | completado | `app/page.jsx`: estados `txStartDate`/`txEndDate`, filtro por rango sobre `tx.date`/`createdAt`, reset de paginación y UI espejo de Historial de Cambios |
+| 4 | Verificación | completado | `tsc --noEmit` OK; `app/page.test.ts` 25/25 OK |
+| 5 | Renombrar bloque de cálculos y quitar descripción | completado | `app/page.jsx`: título "Resumen Financiero"; eliminado párrafo de totales/balance |
+| 6 | Invertir orden de botones en Resumen Financiero | completado | `app/page.jsx`: ahora "Registro Capital P2P" aparece antes que "Registro de Cambios" |
+| 7 | Mover Historial de Cambios a Resumen Financiero | completado | `app/page.jsx`: botón retirado de Registros de Transacciones y colocado junto a "Registro de Cambios" (icono `History`) |
+| 8 | Orden por defecto de Registros de Transacciones: fecha reciente primero | completado | `app/page.jsx`: `txSortField='date'`, `txSortDir='desc'`; orden por `date` con fallback a `createdAt` |
+| 9 | Registros de Transacciones: mostrar solo el día actual por defecto | completado | `app/page.jsx`: `txStartDate`/`txEndDate` inicializados con `todayLocalIso()`; "Limpiar" restaura ese rango y limpia búsqueda |
+| 10 | Falso positivo visual "Binance Compra" en comprobantes bancarios | completado | `server/services/ocr.js`: `resolveTrustedVisualBank` descarta patrones Binance si el comprobante es bancario (aplicado a heurístico, OpenAI y Gemini); `shared/lib/visual-signature.js`: umbral 12→10 bits; 3 pruebas nuevas |
+| 11 | Corrección de datos históricos mal clasificados | completado | Supabase: `c2a84ec8` y `63433b43` → `Provincial`; `21775dff` corregido luego a `Provincial` (ver paso 16); `raw_ocr.originalBancoOrigen` conserva el valor previo |
+| 12 | Verificación | completado | `tsc --noEmit` OK; suite completa 53 archivos / 408 tests OK |
+| 13 | Edición rápida (Tipo + Monto USD) en Registros de Transacciones | completado | `app/page.jsx`: botón editar (sky) junto a eliminar, modal pequeño con Tipo/Monto USD, estado `txQuickEdit`; `ecommerce-handler/route.ts`: rama `quickEdit` en PATCH (sin exigir banco/referencia); 2 tests nuevos |
+| 14 | Verificación | completado | `tsc --noEmit` OK; suite completa 410 tests OK |
+| 15 | Banco emisor tomado del bloque Destino (Banesco en captura Provincial) | completado | `server/services/ocr.js`: `splitReceiptBankSections` separa origen/destino; el banco bajo "Destino" se guarda como `bancoDestino` y nunca como emisor; filtro de líneas genéricas; 2 tests nuevos |
+| 16 | Corrección del registro `21775dff…` | completado | Supabase: `bank_origin` Banesco → Provincial; `raw_ocr.bancoOrigen=Provincial`, `bancoDestino=Banesco`, `bankMatchSource=manual-correction` |
+| 17 | Verificación | completado | `tsc --noEmit` OK; suite completa 412 tests OK |
+| 18 | Análisis KPI Capital P2P vs Ganancia P2P + Cambios | completado | Sin cambios de código. Datos actuales: capital 994.50 (reg. 1000 + compras 1063.15 − ventas 1068.65); cambios +13.86; KPI combinado +8.36. Recomendación: no sumar el combinado (duplicaría −5.50); si se incluyen cambios, sumar solo Ganancia Cambios → 1008.36 |
+| 19 | Capital P2P incluye Ganancia P2P + Cambios anual | completado | `app/page.jsx`: `calcCapitalP2PUSD = registrado + (compras−ventas + ganancia cambios) del año en curso`, independiente del filtro de período; subtítulo "Registrado + Ganancia P2P + Cambios (año YYYY)"; test actualizado |
+| 20 | Verificación | completado | `tsc --noEmit` OK; suite completa 412 tests OK |
+| 21 | Equivalente USD de KPIs Compras/Ventas en Bs por fila y tasa BCV de su fecha | completado | `app/page.jsx`: `bsToUsdAtTransactionDate` (amountBs / resolveTxBcvRate por registro) y totales `calcComprasBsUSD`/`calcVentasBsUSD` usados en las tarjetas; no se divide el acumulado Bs entre una tasa única; test nuevo |
+| 22 | Verificación | completado | `tsc --noEmit` OK; suite completa 413 tests OK |
+| 23 | Descripción KPI Capital P2P | completado | `app/page.jsx`: subtítulo cambiado a "Ganancias P2P - Cambios"; test actualizado. La fórmula sigue sumando la ganancia de cambios (confirmar si debe restar) |
+| 24 | Columna Tipo muestra solo COMPRA/VENTA | completado | `app/page.jsx`: badge de tipo simplificado y opciones del filtro a "COMPRA"/"VENTA" para reducir ancho de la tabla |
+| 25 | Quitar botón de edición de registro manual de la tabla | completado | `app/page.jsx`: eliminado botón/manejador `openEditManualRecord`; queda solo edición rápida (tipo + monto USD) y eliminar |
+| 26 | Truncar columna Referencia para evitar scroll horizontal | completado | `app/page.jsx`: celda con `max-w-[84px] truncate` + `title` (referencia completa al pasar el cursor) y ancho fijo de encabezado `w-[96px]` |
+| 27 | Verificación final | completado | `tsc --noEmit` OK; suite completa 53 archivos / 413 tests OK |
+| 28 | Capital P2P = capital registrado + KPI amarillo (Ganancia P2P + Cambios) | completado | `app/page.jsx`: `calcCapitalP2PUSD = calcCapitalP2PRegisteredUSD (histórico) + calcGananciaP2PCambiosUSD (KPI ámbar del período)`; eliminado el bloque anual; test actualizado |
+| 29 | Verificación | completado | `tsc --noEmit` OK; suite completa 413 tests OK |
 
 ## Próximo paso inmediato (Next Action)
-- Ninguno. Pendiente commit/despliegue cuando se solicite.
+- Ninguno. Cambio en árbol local verificado; pendiente commit/despliegue cuando se solicite.
 
 ## Historial
+- `CREDIFLUX-ECOM-BINANCE-CLIENTE` (alias contraparte + columna Cliente): completado 2026-12-06T04:25:00+00:00
 - `CREDIFLUX-ECOM-BINANCE-ORDER-REF` (referencia = Orden número Binance): completado 2026-12-06T04:15:00+00:00
 - `CREDIFLUX-ECOM-CHANGE-PERCENTAGES` (5% y 6% en cambios): completado 2026-12-06T04:10:00+00:00
 - `CREDIFLUX-ECOM-CHANGE-USDT-OPTION` (USDT en origen/destino de cambios): completado 2026-12-06T04:05:00+00:00

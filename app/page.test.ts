@@ -225,8 +225,8 @@ describe('M-009: page.jsx — invariantes de paginación y sesión', () => {
     expect(source).toContain('CAPITAL P2P')
     expect(source).toContain("const CAPITAL_P2P_CHANNEL = 'capital_p2p'")
     expect(source).toContain('calcCapitalP2PUSD')
-    expect(source).toContain('calcCapitalP2PRegisteredUSD + calcCapitalP2PComprasUSD - calcCapitalP2PVentasUSD')
-    expect(source).toContain('Registrado + compras − ventas')
+    expect(source).toContain('calcCapitalP2PRegisteredUSD + calcGananciaP2PCambiosUSD')
+    expect(source).toContain('Ganancias P2P - Cambios')
     expect(source).toContain('const calcGananciasUSD = Number((calcComprasUSD - calcVentasUSD).toFixed(2))')
     expect(source).toContain('const resolveTxBcvRate = (tx) =>')
     expect(source).toContain('const calcGananciasBs = Number(calcEcomTransactions.reduce')
@@ -236,6 +236,18 @@ describe('M-009: page.jsx — invariantes de paginación y sesión', () => {
     expect(source).toContain('handleSaveCapitalP2P')
     expect(source).toContain('handleDeleteCapitalP2P')
     expect(dashboardMetricsSource).toContain("t?.metadata?.channel !== 'capital_p2p'")
+  })
+
+  it('convierte a USD cada fila en Bs con la tasa BCV de su fecha antes de sumar', () => {
+    expect(source).toContain('const bsToUsdAtTransactionDate = (tx) =>')
+    expect(source).toContain('return amountBs / rate')
+    expect(source).toContain('const calcComprasBsUSD = Number(calcEcomTransactions')
+    expect(source).toContain('const calcVentasBsUSD = Number(calcEcomTransactions')
+    expect(source).toContain('${calcComprasBsUSD.toLocaleString')
+    expect(source).toContain('${calcVentasBsUSD.toLocaleString')
+    // No se debe dividir el acumulado total de Bs entre una tasa única.
+    expect(source).not.toContain('calcComprasBs / resolveTxBcvRate')
+    expect(source).not.toContain('calcVentasBs / resolveTxBcvRate')
   })
 
   it('muestra los abonos a capital de DINERO en el cronograma de pagos realizados', () => {

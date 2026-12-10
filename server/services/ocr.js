@@ -732,6 +732,46 @@ export function reconcileBankWithReceiptDirection(bankName, rawText, patterns = 
 }
 
 /**
+ * Descarta una coincidencia visual cuando el patrón es de Binance pero el
+ * comprobante es de un banco venezolano. Las capturas bancarias comparten
+ * encuadre/fondo con las de Binance y la firma visual puede caer dentro del
+ * umbral (falso positivo); en ese caso debe mandar el texto del comprobante.
+ */
+export function resolveTrustedVisualBank(visualBankName, rawText, modelHint = null) {
+  const name = String(visualBankName || '').trim();
+  if (!name) return null;
+  if (/\bbinance\b/i.test(name) && detectReceiptSource(rawText, modelHint) !== 'binance') {
+    return null;
+  }
+  return name;
+}
+
+/**
+ * Separa el texto del comprobante en bloque de origen y bloque de destino.
+ * En transferencias venezolanas la línea "Banco" bajo "Destino" identifica al
+ * banco RECEPTOR; usarla como emisor producía registros con el banco equivocado
+ * (p. ej. una transferencia de BBVA Provincial guardada como Banesco).
+ */
+export function splitReceiptBankSections(rawText) {
+  const text = String(rawText || '');
+  const destIndex = text.search(/\bdestino\b/i);
+  if (destIndex < 0) return { originText: text, destinationText: '' };
+  const afterDest = text.slice(destIndex);
+  const endMatch = afterDest.match(
+    /\n\s*(?:concepto|correo|descripci[oó]n|motivo|nota|referencia|n[uú]mero\s+de\s+operaci[oó]n)\b/i
+  );
+  const destinationText = endMatch ? afterDest.slice(0, endMatch.index) : afterDest;
+  return { originText: text.slice(0, destIndex), destinationText };
+}
+
+/** Descarta líneas genéricas ("Transferencia a otro banco") como nombre de banco. */
+function isGenericBankLine(value) {
+  const text = String(value || '').trim();
+  if (text.length < 4) return true;
+  return /transferencia|operaci[oó]n|pago\s*m[oó]vil|otro\s+banco|a\s+terceros|cuenta|origen|destino|beneficiario|concepto|monto|fecha|comisi[oó]n/i.test(text);
+}
+
+/**
  * Estructura el texto plano devuelto por OCR en los campos financieros esperados.
  */
 export function structurePlainOcrText(rawText, registeredPatterns = [], visualBankName = null) {
@@ -773,8 +813,10 @@ export function structurePlainOcrText(rawText, registeredPatterns = [], visualBa
     if (loose) referencia = loose[1];
   }
 
+  const { originText, destinationText } = splitReceiptBankSections(text);
+
   let detectedBank = '';
-  const bankLineMatch = text.match(/^(.*\bbanco\b.*)$/im);
+  const bankLineMatch = originText.match(/^(.*\bbanco\b.*)$/im);
   if (bankLineMatch) {
     let line = bankLineMatch[1].trim();
     const labelStripped = line.replace(/^(?:banco\s*(?:emisor|de\s*origen|receptor)?)\s*[:\-]?\s*/i, '');
@@ -786,9 +828,17 @@ export function structurePlainOcrText(rawText, registeredPatterns = [], visualBa
     if (codeName) line = codeName[1].trim();
     detectedBank = line.replace(/\s*[:].*$/, '').trim();
   }
-  const ocrBankName = visualBankName || matchBankWithPatterns(text, detectedBank, activePatterns);
+  if (detectedBank && isGenericBankLine(detectedBank)) detectedBank = '';
+  const trustedVisualBank = resolveTrustedVisualBank(visualBankName, text);
+  const ocrBankName = trustedVisualBank || matchBankWithPatterns(originText, detectedBank, activePatterns);
   const bancoOrigen = reconcileBankWithReceiptDirection(ocrBankName, text, activePatterns);
-  const bancoDestino = 'Desconocido';
+  // El banco del bloque "Destino" es el receptor, nunca el emisor.
+  const destinationBank = destinationText
+    ? matchBankWithPatterns(destinationText, '', activePatterns)
+    : '';
+  const bancoDestino = destinationBank && destinationBank !== 'Desconocido' && !isGenericBankLine(destinationBank)
+    ? destinationBank
+    : 'Desconocido';
 
   // Regla específica del banco detectado: el patrón activo puede afinar la
   // referencia cuando el regex genérico no alcanza a extraerla.
@@ -825,7 +875,7 @@ export function structurePlainOcrText(rawText, registeredPatterns = [], visualBa
     bancoDestino,
     counterpartyAlias,
     origenComprobante,
-    bankMatchSource: visualBankName ? 'visual-pattern' : (activePatterns.length > 0 ? 'text-pattern' : 'model'),
+    bankMatchSource: trustedVisualBank ? 'visual-pattern' : (activePatterns.length > 0 ? 'text-pattern' : 'model'),
     textoIdentificado: text.slice(0, 500),
     confianza: monto > 0 ? '85%' : '0%'
   };
@@ -1072,7 +1122,8 @@ Responde ÚNICAMENTE en JSON válido con este formato:
           const cleanMonto = extractVenezuelanAmount(rawMonto);
           const cleanMontoUsdt = extractUsdtAmount(parsed.montoUsdt) || extractUsdtAmount(parsed.textoIdentificado);
           const matchingText = parsed.textoIdentificado || parsed.bancoOrigen;
-          const ocrBankName = visualBankName || matchBankWithPatterns(matchingText, parsed.bancoOrigen, registeredPatterns);
+          const trustedVisualBank = resolveTrustedVisualBank(visualBankName, matchingText, parsed.origenComprobante);
+          const ocrBankName = trustedVisualBank || matchBankWithPatterns(matchingText, parsed.bancoOrigen, registeredPatterns);
           const matchedBankOrigin = reconcileBankWithReceiptDirection(ocrBankName, matchingText, registeredPatterns);
           const origenComprobante = detectReceiptSource(parsed.textoIdentificado, parsed.origenComprobante);
           const counterpartyAlias = origenComprobante === 'binance'
@@ -1090,7 +1141,7 @@ Responde ÚNICAMENTE en JSON válido con este formato:
               bancoDestino: parsed.bancoDestino || 'Desconocido',
               counterpartyAlias,
               origenComprobante,
-              bankMatchSource: visualBankName ? 'visual-pattern' : fallbackBankSource,
+              bankMatchSource: trustedVisualBank ? 'visual-pattern' : fallbackBankSource,
               visualSimilarity: visualMatch?.similarity ?? null,
               confianza: parsed.confianza || '98%'
             }
@@ -1133,7 +1184,8 @@ Responde ÚNICAMENTE en JSON válido con este formato:
           const cleanMonto = extractVenezuelanAmount(rawMonto);
           const cleanMontoUsdt = extractUsdtAmount(parsed.montoUsdt) || extractUsdtAmount(parsed.textoIdentificado);
           const matchingText = parsed.textoIdentificado || parsed.bancoOrigen;
-          const ocrBankName = visualBankName || matchBankWithPatterns(matchingText, parsed.bancoOrigen, registeredPatterns);
+          const trustedVisualBank = resolveTrustedVisualBank(visualBankName, matchingText, parsed.origenComprobante);
+          const ocrBankName = trustedVisualBank || matchBankWithPatterns(matchingText, parsed.bancoOrigen, registeredPatterns);
           const matchedBankOrigin = reconcileBankWithReceiptDirection(ocrBankName, matchingText, registeredPatterns);
           const origenComprobante = detectReceiptSource(parsed.textoIdentificado, parsed.origenComprobante);
           const counterpartyAlias = origenComprobante === 'binance'
@@ -1151,7 +1203,7 @@ Responde ÚNICAMENTE en JSON válido con este formato:
               bancoDestino: parsed.bancoDestino || 'Desconocido',
               counterpartyAlias,
               origenComprobante,
-              bankMatchSource: visualBankName ? 'visual-pattern' : fallbackBankSource,
+              bankMatchSource: trustedVisualBank ? 'visual-pattern' : fallbackBankSource,
               visualSimilarity: visualMatch?.similarity ?? null,
               confianza: parsed.confianza || '99%'
             }

@@ -642,4 +642,42 @@ describe('M-003: PATCH /api/ecommerce-handler — corregir tasa P2P en registros
     })
     expect(scope.saveCount).toBe(1)
   })
+
+  it('edita tipo y Monto USD con la edición rápida sin exigir banco ni referencia', async () => {
+    const response = await PATCH(patchWith({
+      id: 'ecom_ocr_1',
+      quickEdit: true,
+      type: 'compra',
+      amountUSD: 95.5,
+    }))
+
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.transaction).toMatchObject({ type: 'compra', amountUSD: 95.5 })
+    // Conserva el resto del registro intacto.
+    expect(body.transaction.bankOrigin).toBe('Banesco')
+    expect(body.transaction.amountBs).toBe(81400)
+    expect(scope.saveCount).toBe(1)
+  })
+
+  it('rechaza la edición rápida con Monto USD inválido o tipo desconocido', async () => {
+    const invalidAmount = await PATCH(patchWith({
+      id: 'ecom_ocr_1',
+      quickEdit: true,
+      type: 'compra',
+      amountUSD: 0,
+    }))
+    expect(invalidAmount.status).toBe(400)
+    expect(await invalidAmount.json()).toMatchObject({ success: false, code: 'INVALID_AMOUNT_USD' })
+
+    const invalidType = await PATCH(patchWith({
+      id: 'ecom_ocr_1',
+      quickEdit: true,
+      type: 'otro',
+      amountUSD: 10,
+    }))
+    expect(invalidType.status).toBe(400)
+    expect(await invalidType.json()).toMatchObject({ success: false, code: 'INVALID_TYPE' })
+    expect(scope.saveCount).toBe(0)
+  })
 })

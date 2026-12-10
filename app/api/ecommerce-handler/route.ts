@@ -605,6 +605,40 @@ export async function PATCH(request: Request) {
       });
     }
 
+    // Edición rápida desde la tabla: solo Tipo (compra/venta) y Monto USD.
+    // No exige banco/referencia ni recalcula desde Bs: el operador corrige
+    // puntualmente el valor asignado al registro.
+    if (payload?.quickEdit === true) {
+      const quickTypeRaw = String(payload.type || existing.type || '').toLowerCase();
+      const quickType = quickTypeRaw === 'venta' || quickTypeRaw === 'venta_usdt'
+        ? 'venta'
+        : quickTypeRaw === 'compra' || quickTypeRaw === 'compra_usdt'
+          ? 'compra'
+          : '';
+      if (quickType !== 'venta' && quickType !== 'compra') {
+        return NextResponse.json({ success: false, error: 'Tipo de operación inválido.', code: 'INVALID_TYPE' }, { status: 400 });
+      }
+      const amountUSD = Number(Number(payload.amountUSD ?? 0).toFixed(2));
+      if (!Number.isFinite(amountUSD) || amountUSD <= 0) {
+        return NextResponse.json({ success: false, error: 'El monto USD debe ser un número mayor a cero.', code: 'INVALID_AMOUNT_USD' }, { status: 400 });
+      }
+      Object.assign(existing, {
+        type: quickType,
+        amountUSD,
+        updatedAt: new Date().toISOString()
+      });
+      const saved = await saveStateForRequest(request, db);
+      if (!saved) {
+        return NextResponse.json({ success: false, error: 'No se pudo guardar el cambio en la base de datos.' }, { status: 500 });
+      }
+      return NextResponse.json({
+        success: true,
+        message: 'Registro actualizado exitosamente',
+        transaction: { ...existing, receiptUrl: await resolveUploadUrl(existing.receiptUrl) },
+        persistence: persistenceInfo()
+      });
+    }
+
     const typeRaw = String(payload.type || existing.type || '').toLowerCase();
     const type = typeRaw === 'venta' || typeRaw === 'venta_usdt'
       ? 'venta'

@@ -15,8 +15,8 @@ export const VISUAL_SIGNATURE_ALGORITHM = 'dhash-9x8';
 export const VISUAL_SIGNATURE_VERSION = 1;
 export const VISUAL_SIGNATURE_BITS = 64;
 
-/** Distancia máxima de Hamming aceptada como coincidence (<=12/64 bits). */
-export const VISUAL_MATCH_MAX_DISTANCE = 12;
+/** Distancia máxima de Hamming aceptada como coincidence (<=10/64 bits). */
+export const VISUAL_MATCH_MAX_DISTANCE = 10;
 
 /** Margen mínimo sobre el segundo candidato para evitar empates ambiguos. */
 export const VISUAL_MATCH_MIN_MARGIN = 2;
