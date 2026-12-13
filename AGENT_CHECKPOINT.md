@@ -4,8 +4,8 @@
 
 ## Estado actual
 - **ID / tarea:** `CREDIFLUX-QA-FIXES-P0-P1`
-- **Actualizado:** 2026-12-13T10:05:00-04:00 · **Modelo/agente:** Big Pickle (opencode)
-- **Estado general:** `completado` (QA-001…QA-008 aplicados y verificados; commit + push + deploy autorizados)
+- **Actualizado:** 2026-12-13T10:12:00-04:00 · **Modelo/agente:** Big Pickle (opencode)
+- **Estado general:** `completado` (QA-001…QA-008 aplicados, verificados, committeados, pusheados y desplegados)
 
 ### Plan tarea actual
 | # | Paso | Estado | Artefacto / resultado |
@@ -18,10 +18,10 @@
 | 6 | QA-007 CSP | completado | `next.config.mjs`: CSP estática (`default-src 'self'`, `object-src 'none'`, Supabase + dolarapi en `connect-src`); e2e valida la cabecera |
 | 7 | QA-008 MIME por firma | completado | `server/security/image-signature.ts` (PNG/JPEG/WebP por magic bytes, rechaza SVG/HTML/MIME falsificado) usado en `payment-link`, `ecommerce-handler` y `receipt-patterns` |
 | 8 | Verificación | completado | `tsc --noEmit` OK; 58 archivos / 445 tests OK; `next build` OK; e2e 3/3 OK |
-| 9 | Commit + push + deploy | en_progreso | Commit de P0/P1/P2 a `origin/main` y despliegue en Vercel `crediflux-app` |
+| 9 | Commit + push + deploy | completado | Commit `f88b3` en `main` pusheado a `origin/main`; Vercel producción `crediflux-app` READY (dpl_AhVvoPawXLcSgJCjKeXBwLxbfJ46), https://crediflux-app.vercel.app (HTTP 200 en `/api/health`) |
 
 ### Próximo paso inmediato
-- Crear commit, push a `origin/main`, desplegar a Vercel `crediflux-app` y verificar HTTP 200.
+- Ninguno. QA P0/P1/P2 desplegado en producción.
 
 ## Estado anterior (histórico)
 - **ID / tarea:** `CREDIFLUX-ECOM-RENAME-TX-LOG`
