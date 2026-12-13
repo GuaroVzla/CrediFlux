@@ -3,6 +3,24 @@
 > Reglas completas: `AGENTS.md` → "Checkpoint de ejecución". Archivo conciso; sin logs.
 
 ## Estado actual
+- **ID / tarea:** `CREDIFLUX-ECOM-PURGE-RECEIPTS-STORAGE`
+- **Actualizado:** 2026-12-13T09:26:26-04:00 · **Modelo/agente:** DeepSeek V4.1 Flash (opencode)
+- **Estado general:** `completado` (borrado de comprobantes al vaciar/eliminar registros; pendiente commit/deploy si se solicita)
+
+### Plan tarea actual
+| # | Paso | Estado | Artefacto / resultado |
+|---|------|--------|-----------------------|
+| 1 | Diagnóstico | completado | La purga admin borraba filas de `ecommerce_transactions` pero dejaba los objetos en Supabase Storage; el DELETE individual tampoco eliminaba la imagen |
+| 2 | Recoger comprobantes a borrar | completado | `server/admin/purge.js`: `buildPurgePlan` devuelve `receiptRefs` de los e-commerce del usuario/período seleccionados (`receiptUrl` o `receipt_url`) |
+| 3 | Limpieza tras purga | completado | `executePurge`: tras confirmar la BD, `purgeReceiptFiles` borra en Storage best-effort (Supabase/Blob/local) sin revertir la purga si falla |
+| 4 | DELETE individual | completado | `app/api/ecommerce-handler/route.ts`: al eliminar una transacción llama `deleteUpload({ url: receiptUrl })` |
+| 5 | Tests | completado | `purge.test.ts`: recoge refs solo de registros a borrar y admite `receipt_url`; `ecommerce-handler/route.test.ts`: DELETE borra fila + archivo. 26/26 y 2/2 |
+| 6 | Verificación | completado | `tsc --noEmit` OK; suite completa 54 archivos / 423 tests OK |
+
+### Próximo paso inmediato
+- Revisar/validar commit y despliegue (no solicitado aún).
+
+## Estado anterior (histórico)
 - **ID / tarea:** `CREDIFLUX-ECOM-RENAME-TX-LOG`
 - **Actualizado:** 2026-12-09T22:43:00-04:00 · **Modelo/agente:** gpt-5.4-mini (opencode)
 - **Estado general:** `completado` (commit pusheado y desplegado)
@@ -45,6 +63,9 @@
 - Ninguno. Local, GitHub, Supabase y Vercel sincronizados.
 
 ## Historial
+- `CREDIFLUX-ECOM-OCR-BINANCE-APODO-CLIENTE` (apodo del vendedor → columna Cliente + 10 registros): completado 2026-12-13T09:14:12-04:00
+- `CREDIFLUX-ECOM-OCR-BINANCE-USD-TOP-AMOUNT` (monto USD = número grande superior + 10 registros): completado 2026-12-13T09:03:31-04:00
+- `CREDIFLUX-ECOM-OCR-BINANCE-PAYMENT-BANK` (banco emisor en capturas Binance + 11 registros reparados): completado 2026-12-12
 - `CREDIFLUX-ECOM-BINANCE-CLIENTE` (alias contraparte + columna Cliente): completado 2026-12-06T04:25:00+00:00
 - `CREDIFLUX-ECOM-BINANCE-ORDER-REF` (referencia = Orden número Binance): completado 2026-12-06T04:15:00+00:00
 - `CREDIFLUX-ECOM-CHANGE-PERCENTAGES` (5% y 6% en cambios): completado 2026-12-06T04:10:00+00:00

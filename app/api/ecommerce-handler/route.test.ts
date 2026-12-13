@@ -9,6 +9,7 @@ const scope = vi.hoisted(() => {
     user: { id: 'usr_1', role: 'admin' } as { id: string; role: string } | null,
     saveCount: 0,
     ecommerce: [] as any[],
+    savedEcommerce: [] as any[],
     ocrConfigured: true,
     OcrNotConfiguredError,
     globalPatterns: [
@@ -98,7 +99,11 @@ vi.mock('@/server/persistence/supabase-store', () => ({
     settings: { aiProvider: 'tesseract' },
     receiptPatterns: [{ id: 'pat-sesion', bankName: 'Banco del Usuario', isActive: true }],
   }),
-  saveStateForRequest: async () => { scope.saveCount += 1; return true },
+  saveStateForRequest: async (_request: Request, state: any) => {
+    scope.saveCount += 1;
+    scope.savedEcommerce = state?.ecommerce || [];
+    return true;
+  },
   persistenceInfo: () => ({ mode: 'test' }),
 }))
 
@@ -111,11 +116,13 @@ vi.mock('@/server/services/uploads.js', () => ({
   saveUpload: vi.fn(async () => ({ url: '/uploads/recibo.png' })),
   resolveUploadUrl: async (url: string | null) => url || '',
   resolveUploadUrls: async (urls: string[]) => urls,
+  deleteUpload: vi.fn(async () => ({ deleted: true })),
 }))
 
 import { parseReceiptWithAI } from '@/server/services/ocr.js'
 import { resolveGlobalOcrPatterns } from '@/server/ocr/global-patterns'
-import { PATCH, POST } from './route.js'
+import { deleteUpload } from '@/server/services/uploads.js'
+import { DELETE, PATCH, POST } from './route.js'
 
 function requestWith(fields: Record<string, unknown>): Request {
   const form = new Map(Object.entries(fields))
@@ -679,5 +686,42 @@ describe('M-003: PATCH /api/ecommerce-handler — corregir tasa P2P en registros
     expect(invalidType.status).toBe(400)
     expect(await invalidType.json()).toMatchObject({ success: false, code: 'INVALID_TYPE' })
     expect(scope.saveCount).toBe(0)
+  })
+})
+
+describe('DELETE /api/ecommerce-handler — elimina también el comprobante de Storage', () => {
+  beforeEach(() => {
+    scope.allow = true
+    scope.user = { id: 'usr_1', role: 'admin' }
+    scope.saveCount = 0
+    scope.savedEcommerce = []
+    scope.ecommerce = [{
+      id: 'ecom_del_1',
+      userId: 'usr_1',
+      type: 'compra',
+      amountBs: 30000,
+      amountUSD: 27.2,
+      receiptUrl: 'supabase://receipts/usr_1/uploads/recibo.png',
+    }]
+    vi.mocked(deleteUpload).mockClear()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('borra la fila y luego el archivo de Supabase Storage', async () => {
+    const request = {
+      url: 'http://localhost/api/ecommerce?id=ecom_del_1',
+      headers: { get: () => null },
+    } as unknown as Request
+
+    const response = await DELETE(request)
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ success: true })
+    expect(scope.saveCount).toBe(1)
+    expect(scope.savedEcommerce).toHaveLength(0)
+    expect(deleteUpload).toHaveBeenCalledWith({ url: 'supabase://receipts/usr_1/uploads/recibo.png' })
   })
 })

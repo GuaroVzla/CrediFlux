@@ -1,4 +1,5 @@
 import { getPrisma } from '@/server/persistence/prisma.js';
+import { deleteUpload } from '@/server/services/uploads.js';
 import { computeLoanStatus } from '@/shared/lib/db.js';
 
 /** El servidor no tiene forma de ejecutar la purga de forma atómica (503). */
@@ -121,6 +122,9 @@ export function buildPurgePlan(state, { targetUserId, targets, filter }) {
   const productIds = new Set();
   const ecommerceIds = new Set();
   const capitalIds = new Set();
+  // Referencias de archivos (comprobantes) que quedarán huérfanos al borrar
+  // los registros. Se eliminan de Storage después de confirmar la purga en BD.
+  const receiptRefs = [];
 
   if (targets.loans) {
     for (const loan of nextDb.loans) {
@@ -210,6 +214,8 @@ export function buildPurgePlan(state, { targetUserId, targets, filter }) {
     for (const tx of nextDb.ecommerce) {
       if (ownedByTarget(tx) && matchesPeriod(dateStrOf(tx.date || tx.createdAt), filter)) {
         ecommerceIds.add(String(tx.id));
+        const receiptRef = tx.receiptUrl || tx.receipt_url;
+        if (receiptRef) receiptRefs.push(String(receiptRef));
       }
     }
   }
@@ -249,6 +255,7 @@ export function buildPurgePlan(state, { targetUserId, targets, filter }) {
   return {
     nextDb,
     ids,
+    receiptRefs,
     resetCapital: Boolean(targets.capital),
     summary: {
       payments: ids.payments.length,
@@ -424,6 +431,28 @@ async function purgeSupabaseAtomically(targetUserId, ids, resetCapital, getSupab
 }
 
 /**
+ * Borra de Storage los comprobantes de los registros purgados. Es best-effort:
+ * la purga de BD ya se confirmó y un fallo de Storage no debe revertirla.
+ */
+async function purgeReceiptFiles(receiptRefs = []) {
+  const refs = [...new Set((Array.isArray(receiptRefs) ? receiptRefs : []).filter(Boolean).map(String))];
+  if (refs.length === 0) return { deleted: 0, failed: 0 };
+
+  const results = await Promise.all(
+    refs.map(async (url) => {
+      try {
+        const result = await deleteUpload({ url });
+        return Boolean(result?.deleted);
+      } catch {
+        return false;
+      }
+    })
+  );
+  const deleted = results.filter(Boolean).length;
+  return { deleted, failed: refs.length - deleted };
+}
+
+/**
  * Punto de entrada usado por la ruta admin.
  * - Modo Supabase: lee el estado del usuario destino con service_role y aplica
  *   todos los borrados en una sola transacción de PostgreSQL.
@@ -443,26 +472,31 @@ export async function executePurge({ request, db, targetUserId, targets, filter 
   const sourceState = supabaseMode ? await getStateForTargetUser(targetUserId) : db;
   const plan = buildPurgePlan(sourceState, { targetUserId, targets, filter });
 
+  let summary;
   if (supabaseMode) {
-    return purgeSupabaseAtomically(
+    summary = await purgeSupabaseAtomically(
       targetUserId,
       plan.ids,
       plan.resetCapital,
       getSupabaseAdminClientOrNull
     );
-  }
-
-  if (typeof saveStateForRequestWithResult === 'function') {
-    const result = await saveStateForRequestWithResult(request, plan.nextDb);
-    if (!result.ok) {
-      throw new PurgeTransactionError(
-        'No se pudo guardar el estado tras la limpieza.',
-        publicPurgeError(result.error)
-      );
-    }
   } else {
-    await storeModule.saveStateForRequest(request, plan.nextDb);
+    if (typeof saveStateForRequestWithResult === 'function') {
+      const result = await saveStateForRequestWithResult(request, plan.nextDb);
+      if (!result.ok) {
+        throw new PurgeTransactionError(
+          'No se pudo guardar el estado tras la limpieza.',
+          publicPurgeError(result.error)
+        );
+      }
+    } else {
+      await storeModule.saveStateForRequest(request, plan.nextDb);
+    }
+    summary = plan.summary;
   }
 
-  return plan.summary;
+  // La BD ya está limpia: liberar también el espacio de los comprobantes.
+  await purgeReceiptFiles(plan.receiptRefs);
+
+  return summary;
 }

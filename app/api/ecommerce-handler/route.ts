@@ -6,6 +6,7 @@ import {
   buildEcommerceBody, normalizeDashboardState, saveUpload, resolveUploadUrl, resolveUploadUrls,
 } from '@/modules/ecommerce/service';
 import { parseVisualSignature } from '@/shared/lib/visual-signature.js';
+import { deleteUpload } from '@/server/services/uploads.js';
 import { OcrNotConfiguredError, resolveOcrRuntimeConfig } from '@/server/ocr/global-config';
 import { resolveGlobalOcrPatterns, type GlobalOcrPatternDto } from '@/server/ocr/global-patterns';
 
@@ -777,6 +778,11 @@ export async function DELETE(request: Request) {
         success: false,
         error: 'No se pudo guardar el cambio en la base de datos. Verifica la configuración de persistencia (DATABASE_URL).'
       }, { status: 500 });
+    }
+
+    // La fila ya no existe: liberar también el comprobante de Storage.
+    if (existing.receiptUrl) {
+      await deleteUpload({ url: existing.receiptUrl }).catch(() => {});
     }
 
     return NextResponse.json({ success: true, message: 'Transacción eliminada exitosamente', persistence: persistenceInfo() });
