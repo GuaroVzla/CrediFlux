@@ -1,5 +1,4 @@
 import { NextResponse } from 'next/server';
-import path from 'path';
 import {
   checkWritePermission, getRequestUser, canAccessRecord, parseReceiptWithAI,
   getStateForRequest, getPartialStateForRequest, saveStateForRequest, persistenceInfo,
@@ -7,6 +6,7 @@ import {
 } from '@/modules/ecommerce/service';
 import { parseVisualSignature } from '@/shared/lib/visual-signature.js';
 import { deleteUpload } from '@/server/services/uploads.js';
+import { normalizeImageMime, validateImageBuffer } from '@/server/security/image-signature';
 import { OcrNotConfiguredError, resolveOcrRuntimeConfig } from '@/server/ocr/global-config';
 import { resolveGlobalOcrPatterns, type GlobalOcrPatternDto } from '@/server/ocr/global-patterns';
 
@@ -265,7 +265,7 @@ export async function POST(request: Request) {
         }, { status: 413 });
       }
 
-      if (file.type && !String(file.type).startsWith('image/')) {
+      if (file.type && !normalizeImageMime(file.type)) {
         return NextResponse.json({
           success: false,
           error: 'El archivo debe ser una imagen (PNG, JPG o JPEG) del comprobante.',
@@ -274,16 +274,25 @@ export async function POST(request: Request) {
       }
 
       const buffer = Buffer.from(await file.arrayBuffer());
+      // El Content-Type del navegador es falsificable: se valida la firma real.
+      const image = validateImageBuffer(buffer, file.type);
+      if (!image.ok || !image.mime || !image.extension) {
+        return NextResponse.json({
+          success: false,
+          error: image.error || 'El archivo no es una imagen válida.',
+          code: 'INVALID_FILE_TYPE'
+        }, { status: 415 });
+      }
+      const receiptMime = image.mime;
 
       // Persistencia best-effort: Vercel Blob si está configurado; en Vercel sin Blob
       // el FS es de solo lectura, así que un fallo de guardado NO debe romper el OCR.
       try {
-        const extension = path.extname(file.name || '') || '.png';
-        const cleanFileName = `voucher_${Date.now()}_${Math.random().toString(36).substring(7)}${extension}`;
+        const cleanFileName = `voucher_${Date.now()}_${Math.random().toString(36).substring(7)}.${image.extension}`;
         const uploaded = await (saveUpload as any)(buffer, {
           filename: cleanFileName,
           folder: 'uploads',
-          contentType: file.type || undefined,
+          contentType: receiptMime,
           userId: currentUser.id,
         });
         receiptUrl = uploaded.url;
@@ -324,7 +333,7 @@ export async function POST(request: Request) {
 
       ocrResult = await parseReceiptWithAI({
         imageBuffer: buffer,
-        mimeType: file.type || 'image/png',
+        mimeType: receiptMime,
         apiKey: ocrRuntime.apiKey,
         provider: ocrRuntime.provider,
         registeredPatterns,

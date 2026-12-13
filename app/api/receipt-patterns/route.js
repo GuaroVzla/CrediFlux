@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { getStateForRequest, getPartialStateForRequest, saveStateForRequest, persistenceInfo } from '@/server/persistence/supabase-store';
 import { syncAdminStateToNormalized, logAudit, ensureAdminConfigSeed, hasDatabase, enrichReceiptPattern } from '@/server/admin/config.js';
 import { saveUpload, deleteUpload, resolveUploadUrl, resolveUploadUrls } from '@/server/services/uploads.js';
+import { validateImageBuffer } from '@/server/security/image-signature';
 import { checkWritePermission, getRequestUser } from '@/shared/lib/db.js';
 import { parseVisualSignature } from '@/shared/lib/visual-signature.js';
 
@@ -112,17 +113,21 @@ export async function POST(request) {
 
     if (imageValidation.file) {
       const buffer = Buffer.from(await imageValidation.file.arrayBuffer());
+      const image = validateImageBuffer(buffer, imageValidation.mime);
+      if (!image.ok) {
+        return NextResponse.json({ success: false, error: image.error }, { status: 415 });
+      }
       const safeBank = bankName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'bank';
-      const filename = `pattern_${Date.now()}_${safeBank}.${imageValidation.ext}`;
+      const filename = `pattern_${Date.now()}_${safeBank}.${image.extension}`;
       const uploaded = await saveUpload(buffer, {
         filename,
         folder: 'uploads/patterns',
-        contentType: imageValidation.mime,
+        contentType: image.mime,
         userId: currentUser?.id
       });
       imageUrl = uploaded.url;
       imageKey = uploaded.key || null;
-      imageMime = imageValidation.mime;
+      imageMime = image.mime;
     }
 
     const keywords = keywordsRaw
@@ -234,17 +239,21 @@ export async function PATCH(request) {
     }
     if (imageValidation.file) {
       const buffer = Buffer.from(await imageValidation.file.arrayBuffer());
+      const image = validateImageBuffer(buffer, imageValidation.mime);
+      if (!image.ok) {
+        return NextResponse.json({ success: false, error: image.error }, { status: 415 });
+      }
       const safeBank = bankName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'bank';
-      const filename = `pattern_${Date.now()}_${safeBank}.${imageValidation.ext}`;
+      const filename = `pattern_${Date.now()}_${safeBank}.${image.extension}`;
       const uploaded = await saveUpload(buffer, {
         filename,
         folder: 'uploads/patterns',
-        contentType: imageValidation.mime,
+        contentType: image.mime,
         userId: currentUser?.id,
       });
       changes.imageUrl = uploaded.url;
       changes.imageKey = uploaded.key || null;
-      changes.imageMime = imageValidation.mime;
+      changes.imageMime = image.mime;
     }
 
     const visualSignature = parseVisualSignature(formData.get('visualSignature'));

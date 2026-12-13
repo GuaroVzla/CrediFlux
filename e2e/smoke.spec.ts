@@ -14,6 +14,8 @@ test('la respuesta incluye cabeceras de seguridad', async ({ request }) => {
   expect(headers['x-content-type-options']).toBe('nosniff')
   expect(headers['x-frame-options']).toBe('SAMEORIGIN')
   expect(headers['referrer-policy']).toBe('strict-origin-when-cross-origin')
+  expect(headers['content-security-policy']).toContain("default-src 'self'")
+  expect(headers['content-security-policy']).toContain("object-src 'none'")
   expect(headers['x-powered-by']).toBeUndefined()
 })
 

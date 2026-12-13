@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { resolveRequestAuth } from '@/server/auth/request-auth';
+import { isLegacyAuthAllowed } from '@/server/supabase/env';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -109,6 +111,23 @@ export async function GET(request: Request) {
   const force = new URL(request.url).searchParams.get('force') === '1';
   const now = Date.now();
 
+  // Forzar la actualización salta la caché y amplifica llamadas a Binance:
+  // en producción exige una sesión verificada. El modo legado (dev/test) se
+  // mantiene para no bloquear el refresco manual durante el desarrollo.
+  if (force && !isLegacyAuthAllowed()) {
+    const auth = await resolveRequestAuth(request);
+    if (!auth.userId) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Sesión activa requerida para forzar la actualización',
+          code: 'UNAUTHENTICATED',
+        },
+        { status: 401 }
+      );
+    }
+  }
+
   if (!force && cache && now - cache.timestamp < CACHE_TTL_MS) {
     return NextResponse.json({ ...cache.payload, cached: true });
   }
@@ -153,7 +172,7 @@ export async function GET(request: Request) {
         success: false,
         error: error?.name === 'AbortError'
           ? 'Tiempo de espera agotado al consultar Binance P2P'
-          : (error?.message || 'No se pudo consultar Binance P2P')
+          : 'No se pudo consultar Binance P2P'
       },
       { status: 502 }
     );

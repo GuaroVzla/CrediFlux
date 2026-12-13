@@ -241,6 +241,29 @@ const PURGE_TARGET_OPTIONS = [
 
 const EMPTY_PURGE_TARGETS = Object.fromEntries(PURGE_TARGET_KEYS.map((key) => [key, false]));
 
+/* Accesibilidad de modales: el foco queda atrapado dentro del diálogo visible
+ * y vuelve al disparador cuando se cierra. */
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',');
+
+function getVisibleModal() {
+  if (typeof document === 'undefined') return null;
+  const dialogs = Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]'));
+  return dialogs.filter((el) => el.getClientRects().length > 0).pop() || null;
+}
+
+function getFocusableElements(container) {
+  return Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
+    (el) => el.getClientRects().length > 0 && !el.hasAttribute('disabled')
+  );
+}
+
 export default function CrediFluxApp() {
   // Authentication & Session
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -694,39 +717,92 @@ export default function CrediFluxApp() {
     };
   }, []);
 
-  // Cierra el modal abierto con Escape (accesibilidad de teclado).
+  // Accesibilidad de modales: Escape cierra, Tab queda atrapado dentro del
+  // diálogo visible y el foco vuelve al disparador al cerrar.
+  const modalTriggerRef = useRef(null);
+  const modalOpenRef = useRef(false);
+
   useEffect(() => {
-    const handleEscape = (event) => {
-      if (event.key !== 'Escape') return;
-      if (receiptPreview.open) { setReceiptPreview({ open: false, url: '', title: '' }); return; }
-      if (capitalModal.open) { setCapitalModal(prev => ({ ...prev, open: false })); return; }
-      if (newUserModal) { setNewUserModal(false); return; }
-      if (editUserModal.open) { setEditUserModal({ open: false, user: null }); return; }
-      if (historyModal) { setHistoryModal(false); return; }
-      if (deleteLoanModal.open) { setDeleteLoanModal(emptyDeleteLoanModal()); return; }
-      if (blacklistModal) { setBlacklistModal(false); return; }
-      if (clientModal.open) { setClientModal({ open: false, data: null }); return; }
-      if (loanModal.open) { setLoanModal({ open: false, data: null }); return; }
-      if (leadLinkModal.open) { setLeadLinkModal({ open: false, solicitudUrl: '', pagoUrl: '', loading: false, copied: '', error: '' }); return; }
-      if (quickPayModal.open) {
-        setQuickPayModal({ open: false, loan: null });
-        setQuickPayAmount('');
-        setQuickPayInstallment('');
+    const handleKeydown = (event) => {
+      if (event.key === 'Escape') {
+        if (receiptPreview.open) { setReceiptPreview({ open: false, url: '', title: '' }); return; }
+        if (capitalModal.open) { setCapitalModal(prev => ({ ...prev, open: false })); return; }
+        if (newUserModal) { setNewUserModal(false); return; }
+        if (editUserModal.open) { setEditUserModal({ open: false, user: null }); return; }
+        if (historyModal) { setHistoryModal(false); return; }
+        if (deleteLoanModal.open) { setDeleteLoanModal(emptyDeleteLoanModal()); return; }
+        if (blacklistModal) { setBlacklistModal(false); return; }
+        if (clientModal.open) { setClientModal({ open: false, data: null }); return; }
+        if (loanModal.open) { setLoanModal({ open: false, data: null }); return; }
+        if (leadLinkModal.open) { setLeadLinkModal({ open: false, solicitudUrl: '', pagoUrl: '', loading: false, copied: '', error: '' }); return; }
+        if (quickPayModal.open) {
+          setQuickPayModal({ open: false, loan: null });
+          setQuickPayAmount('');
+          setQuickPayInstallment('');
+          return;
+        }
+        if (productModal.open) { setProductModal({ open: false, data: null }); return; }
+        if (patternModal) { setPatternModal(false); return; }
+        if (purgeModal.open) { setPurgeModal(prev => ({ ...prev, open: false })); return; }
+        if (viewHistoryClient) { setViewHistoryClient(null); return; }
+        if (manualRecord.open) { setManualRecord(createEmptyManualRecord()); return; }
+        if (changeModal.open) { setChangeModal({ open: false }); return; }
+        if (showChangeHistory) { setShowChangeHistory(false); return; }
+        if (txQuickEdit.open) { setTxQuickEdit(prev => ({ ...prev, open: false, saving: false })); return; }
         return;
       }
-      if (productModal.open) { setProductModal({ open: false, data: null }); return; }
-      if (patternModal) { setPatternModal(false); return; }
-      if (purgeModal.open) { setPurgeModal(prev => ({ ...prev, open: false })); return; }
-      if (viewHistoryClient) { setViewHistoryClient(null); return; }
-      if (manualRecord.open) { setManualRecord(createEmptyManualRecord()); return; }
+
+      if (event.key !== 'Tab') return;
+      const modal = getVisibleModal();
+      if (!modal) return;
+      const focusables = getFocusableElements(modal);
+      if (focusables.length === 0) {
+        event.preventDefault();
+        modal.focus?.();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (!modal.contains(active)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
-    window.addEventListener('keydown', handleEscape);
-    return () => window.removeEventListener('keydown', handleEscape);
+
+    // Al abrir el primer diálogo se recuerda el disparador; al cerrar el
+    // último se devuelve el foco allí (o se ignora si ya no existe).
+    const visibleModal = getVisibleModal();
+    if (visibleModal) {
+      if (!modalOpenRef.current) {
+        modalOpenRef.current = true;
+        modalTriggerRef.current = document.activeElement;
+        if (!visibleModal.contains(document.activeElement)) {
+          const [firstFocusable] = getFocusableElements(visibleModal);
+          (firstFocusable || visibleModal).focus?.();
+        }
+      }
+    } else if (modalOpenRef.current) {
+      modalOpenRef.current = false;
+      const trigger = modalTriggerRef.current;
+      modalTriggerRef.current = null;
+      if (trigger && trigger.isConnected) trigger.focus?.();
+    }
+
+    window.addEventListener('keydown', handleKeydown);
+    return () => window.removeEventListener('keydown', handleKeydown);
   }, [
     capitalModal.open, newUserModal, editUserModal.open, historyModal,
     deleteLoanModal.open, blacklistModal, clientModal.open, loanModal.open,
     leadLinkModal.open, quickPayModal.open, productModal.open, patternModal, purgeModal.open,
-    viewHistoryClient, manualRecord.open, receiptPreview.open
+    viewHistoryClient, manualRecord.open, receiptPreview.open,
+    changeModal.open, showChangeHistory, txQuickEdit.open
   ]);
 
   // Escucha solicitudes creadas desde el formulario público (/solicitar) en
@@ -6256,7 +6332,7 @@ export default function CrediFluxApp() {
                   <div className={`w-full max-w-lg ${settingsModalCls} border rounded-3xl p-5 shadow-2xl`}>
                     <div className={`flex items-center justify-between pb-4 border-b ${settingsModalBorderCls}`}>
                       <h3 className="font-bold text-base text-slate-200">Registro de Cambios</h3>
-                      <button type="button" onClick={() => setChangeModal({ open: false })} className="p-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-white">
+                      <button type="button" onClick={() => setChangeModal({ open: false })} className="p-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-white" aria-label="Cerrar">
                         <X className="w-5 h-5" />
                       </button>
                     </div>
@@ -6374,7 +6450,7 @@ export default function CrediFluxApp() {
                             Capital total registrado: <span className="font-bold text-indigo-300">${totalCapital.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                           </p>
                         </div>
-                        <button type="button" onClick={closeCapitalP2PModal} className="p-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-white">
+                        <button type="button" onClick={closeCapitalP2PModal} className="p-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-white" aria-label="Cerrar">
                           <X className="w-5 h-5" />
                         </button>
                       </div>
@@ -6648,7 +6724,7 @@ export default function CrediFluxApp() {
                             />
                           </div>
                           <button type="button" onClick={() => { setChangeHistoryStart(''); setChangeHistoryEnd(''); setChangeHistorySearch(''); }} className="px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-xs text-slate-300 hover:text-white font-semibold">Limpiar</button>
-                          <button type="button" onClick={() => setShowChangeHistory(false)} className="p-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-white">
+                          <button type="button" onClick={() => setShowChangeHistory(false)} className="p-1.5 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-white" aria-label="Cerrar">
                             <X className="w-5 h-5" />
                           </button>
                         </div>

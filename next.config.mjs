@@ -21,6 +21,37 @@ const OCR_INCLUDES = Object.fromEntries(
   OCR_ROUTE_GLOBS.map((route) => [route, OCR_TRACE_GLOBS])
 );
 
+/**
+ * Content Security Policy.
+ *
+ * - `script-src`/`style-src` incluyen `'unsafe-inline'`: Next.js y React
+ *   generan scripts y estilos inline, y las páginas son estáticas (un nonce
+ *   por request obligaría a renderizado dinámico). `'unsafe-eval'` sólo se
+ *   añade en desarrollo, donde React/HMR lo necesitan.
+ * - `connect-src` cubre el cliente de Supabase (Auth/REST) y la tasa BCV que
+ *   se consulta desde el navegador; el resto de llamadas externas (Binance,
+ *   OCR, BCV server-side) salen del servidor y no pasan por esta política.
+ * - `img-src https:` cubre los comprobantes privados de Supabase Storage y
+ *   Vercel Blob, que se sirven con URLs firmadas de distintos subdominios.
+ */
+const isDev = process.env.NODE_ENV !== 'production';
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}`,
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https:",
+  "font-src 'self' data:",
+  `connect-src 'self' https://*.supabase.co https://ve.dolarapi.com${isDev ? ' ws: wss:' : ''}`,
+  "worker-src 'self' blob:",
+  "media-src 'self' blob:",
+  "frame-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'self'",
+  "manifest-src 'self'",
+].join('; ');
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   // distDir: '.next-run',
@@ -28,14 +59,14 @@ const nextConfig = {
   // Oculta la firma del framework en las respuestas HTTP.
   poweredByHeader: false,
 
-  // Cabeceras de endurecimiento básico. No se incluye CSP aquí porque la app
-  // usa estilos inline, workers de OCR y orígenes de Supabase/BCV; una política
-  // mal calibrada rompería el runtime y debe probarse aparte antes de activarse.
+  // Cabeceras de endurecimiento. La CSP se define arriba y se aplica a todas
+  // las rutas; `frame-ancestors` complementa a X-Frame-Options.
   async headers() {
     return [
       {
         source: '/:path*',
         headers: [
+          { key: 'Content-Security-Policy', value: CONTENT_SECURITY_POLICY },
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },

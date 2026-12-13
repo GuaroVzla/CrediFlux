@@ -299,6 +299,45 @@ textarea:focus {
 }
 
 /*
+ * Colores fríos usados en KPIs, chips y enlaces (sky/cyan/blue/indigo/teal).
+ * En claro, los tonos 200-500 quedan casi invisibles sobre blanco y sobre sus
+ * propios tintes /5-/20; se remapean a la variante 800/900 del mismo matiz.
+ */
+:root:not(.dark) .text-slate-50 {
+  color: var(--foreground) !important;
+}
+
+:root:not(.dark) .text-sky-300,
+:root:not(.dark) .text-sky-400,
+:root:not(.dark) .text-sky-500,
+:root:not(.dark) .hover\:text-sky-300:hover,
+:root:not(.dark) .hover\:text-sky-400:hover {
+  color: #075985 !important;
+}
+
+:root:not(.dark) .text-cyan-200,
+:root:not(.dark) .text-cyan-300,
+:root:not(.dark) .text-cyan-400 {
+  color: #155e75 !important;
+}
+
+:root:not(.dark) .text-blue-400 {
+  color: #1e3a8a !important;
+}
+
+:root:not(.dark) .text-indigo-300,
+:root:not(.dark) .text-indigo-400,
+:root:not(.dark) .hover\:text-indigo-300:hover {
+  color: #312e81 !important;
+}
+
+:root:not(.dark) .text-teal-200,
+:root:not(.dark) .text-teal-500,
+:root:not(.dark) .hover\:text-teal-200:hover {
+  color: var(--accent-teal) !important;
+}
+
+/*
  * Insignias y estados en claro: los tintes al 10%/20% se veían casi blancos.
  * Los reemplazamos por tonos pastel solidos con borde definido, manteniendo
  * el texto de acento oscurecido (contraste >= 4.5:1 sobre el pastel).

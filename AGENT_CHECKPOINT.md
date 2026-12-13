@@ -3,23 +3,25 @@
 > Reglas completas: `AGENTS.md` → "Checkpoint de ejecución". Archivo conciso; sin logs.
 
 ## Estado actual
-- **ID / tarea:** `CREDIFLUX-ECOM-PURGE-RECEIPTS-STORAGE`
-- **Actualizado:** 2026-12-13T09:40:00-04:00 · **Modelo/agente:** DeepSeek V4.1 Flash (opencode)
-- **Estado general:** `completado` (commit pusheado y desplegado en producción)
+- **ID / tarea:** `CREDIFLUX-QA-FIXES-P0-P1`
+- **Actualizado:** 2026-12-13T10:05:00-04:00 · **Modelo/agente:** Big Pickle (opencode)
+- **Estado general:** `completado` (QA-001…QA-008 aplicados y verificados; commit + push + deploy autorizados)
 
 ### Plan tarea actual
 | # | Paso | Estado | Artefacto / resultado |
 |---|------|--------|-----------------------|
-| 1 | Diagnóstico | completado | La purga admin borraba filas de `ecommerce_transactions` pero dejaba los objetos en Supabase Storage; el DELETE individual tampoco eliminaba la imagen |
-| 2 | Recoger comprobantes a borrar | completado | `server/admin/purge.js`: `buildPurgePlan` devuelve `receiptRefs` de los e-commerce del usuario/período seleccionados (`receiptUrl` o `receipt_url`) |
-| 3 | Limpieza tras purga | completado | `executePurge`: tras confirmar la BD, `purgeReceiptFiles` borra en Storage best-effort (Supabase/Blob/local) sin revertir la purga si falla |
-| 4 | DELETE individual | completado | `app/api/ecommerce-handler/route.ts`: al eliminar una transacción llama `deleteUpload({ url: receiptUrl })` |
-| 5 | Tests | completado | `purge.test.ts`: recoge refs solo de registros a borrar y admite `receipt_url`; `ecommerce-handler/route.test.ts`: DELETE borra fila + archivo. 26/26 y 2/2 |
-| 6 | Verificación | completado | `tsc --noEmit` OK; suite completa 54 archivos / 423 tests OK |
+| 1 | QA-001 token obligatorio | completado | `app/api/lead-requests/route.js`: `requirePublicOwner` + guard `lookupDni`; fallback solo `isLegacyAuthAllowed()`; tests env mockeado |
+| 2 | QA-002 rate limit | completado | `server/security/rate-limit.ts` + `proxy.ts` (429 + Retry-After + no-store); `binance-p2p?force=1` exige sesión en prod |
+| 3 | QA-003 contraste claro | completado | `globals.css`: remapeo sky/cyan/blue/indigo/teal + text-slate-50; slate ya cubierto (bed6d) |
+| 4 | QA-005/006 a11y | completado | `app/page.jsx`: Tab trap + foco inicial + restauración al disparador; 3 `aria-label="Cerrar"` |
+| 5 | QA-004 errores genéricos | completado | `payment-link`, `lead-requests` y `binance-p2p` registran el detalle en logs y devuelven texto público genérico |
+| 6 | QA-007 CSP | completado | `next.config.mjs`: CSP estática (`default-src 'self'`, `object-src 'none'`, Supabase + dolarapi en `connect-src`); e2e valida la cabecera |
+| 7 | QA-008 MIME por firma | completado | `server/security/image-signature.ts` (PNG/JPEG/WebP por magic bytes, rechaza SVG/HTML/MIME falsificado) usado en `payment-link`, `ecommerce-handler` y `receipt-patterns` |
+| 8 | Verificación | completado | `tsc --noEmit` OK; 58 archivos / 445 tests OK; `next build` OK; e2e 3/3 OK |
+| 9 | Commit + push + deploy | en_progreso | Commit de P0/P1/P2 a `origin/main` y despliegue en Vercel `crediflux-app` |
 
 ### Próximo paso inmediato
-- Ninguno: cambios en `main` (`b605e`, `2d412`) y despliegue producción `dpl_HoSpSHgCtSY7c9ik88s3o2VDBUyq` READY.
-- Alias producción: https://crediflux-app.vercel.app
+- Crear commit, push a `origin/main`, desplegar a Vercel `crediflux-app` y verificar HTTP 200.
 
 ## Estado anterior (histórico)
 - **ID / tarea:** `CREDIFLUX-ECOM-RENAME-TX-LOG`

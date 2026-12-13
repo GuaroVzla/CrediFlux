@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+const envState = vi.hoisted(() => ({ legacy: true }))
+
 const mocks = vi.hoisted(() => ({
   getPublicLeadCatalog: vi.fn(),
   insertPublicLead: vi.fn(async (lead: any) => lead),
@@ -31,6 +33,11 @@ vi.mock('@/modules/leads/service', async (importOriginal) => {
     checkWritePermission: mocks.checkWritePermission,
     normalizeDni: mocks.normalizeDni,
   }
+})
+
+vi.mock('@/server/supabase/env', async (importOriginal) => {
+  const actual: any = await importOriginal()
+  return { ...actual, isLegacyAuthAllowed: () => envState.legacy }
 })
 
 import { GET, POST, PATCH, dynamic } from './route'
@@ -93,6 +100,7 @@ const user = { id: 'usr_1', role: 'admin' }
 describe('/api/lead-requests', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    envState.legacy = true
     mocks.getPublicLeadCatalog.mockResolvedValue({ products: [product], ownerId: 'usr_1', mode: 'legacy' })
     mocks.insertPublicLead.mockImplementation(async (lead: any) => lead)
     mocks.checkWritePermission.mockReturnValue({ allowed: true, user, isAdmin: true })
@@ -141,6 +149,27 @@ describe('/api/lead-requests', () => {
     }))
     expect(badPost.status).toBe(400)
     expect(mocks.getPublicLeadCatalog).not.toHaveBeenCalled()
+    expect(mocks.insertPublicLead).not.toHaveBeenCalled()
+  })
+
+  it('exige el enlace firmado para consultar la cédula fuera de desarrollo', async () => {
+    envState.legacy = false
+    const res: any = await GET(new Request('http://localhost/api/lead-requests?lookupDni=12345678'))
+    const body = await res.json()
+
+    expect(res.status).toBe(400)
+    expect(body.error).toContain('enlace')
+  })
+
+  it('exige el enlace firmado para enviar solicitudes fuera de desarrollo', async () => {
+    envState.legacy = false
+    const res: any = await POST(new Request('http://localhost/api/lead-requests', {
+      method: 'POST',
+      body: JSON.stringify(leadInput),
+      headers: { 'Content-Type': 'application/json' },
+    }))
+
+    expect(res.status).toBe(400)
     expect(mocks.insertPublicLead).not.toHaveBeenCalled()
   })
 

@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
-import path from 'path';
 import { LeadLinkError, requireLeadLinkOwner } from '@/server/leads/link-token';
 import { insertPaymentReport, lookupClientForPayment } from '@/server/payments/reports';
 import { saveUpload } from '@/server/services/uploads.js';
+import { normalizeImageMime, validateImageBuffer } from '@/server/security/image-signature';
 import { getSupabaseAdminClientOrNull } from '@/server/supabase/admin';
 import { isSupabaseConfigured } from '@/server/supabase/env';
 
@@ -22,8 +22,10 @@ function refFromRequest(request, body = null) {
 
 function publicErrorResponse(error, fallback, status = 500) {
   const invalidLink = error instanceof LeadLinkError;
+  // Los mensajes de errores internos (BD, Storage, etc.) se registran en
+  // servidor; al cliente sólo se le expone un texto genérico.
   return NextResponse.json(
-    { success: false, error: invalidLink ? error.message : (error?.message || fallback) },
+    { success: false, error: invalidLink ? error.message : fallback },
     { status: invalidLink ? 400 : status },
   );
 }
@@ -137,6 +139,11 @@ export async function POST(request) {
     const file = formData.get('receiptFile');
     const withoutReceipt = String(formData.get('withoutReceipt') || '').toLowerCase() === 'true';
     const paidAmountBs = Number(formData.get('paidAmountBs'));
+    // El buffer y el MIME real (detectado por firma) se calculan antes de tocar
+    // la base de datos para descartar archivos falsos cuanto antes.
+    let receiptBuffer = null;
+    let receiptMime = null;
+    let receiptExtension = null;
 
     if (!dni) {
       return NextResponse.json({ success: false, error: 'Ingresa tu número de cédula' }, { status: 400 });
@@ -168,13 +175,24 @@ export async function POST(request) {
           code: 'PAYLOAD_TOO_LARGE',
         }, { status: 413 });
       }
-      if (file.type && !String(file.type).startsWith('image/')) {
+      if (file.type && !normalizeImageMime(file.type)) {
         return NextResponse.json({
           success: false,
           error: 'El comprobante debe ser una imagen (PNG, JPG o JPEG).',
           code: 'INVALID_FILE_TYPE',
         }, { status: 415 });
       }
+      receiptBuffer = Buffer.from(await file.arrayBuffer());
+      const image = validateImageBuffer(receiptBuffer, file.type);
+      if (!image.ok) {
+        return NextResponse.json({
+          success: false,
+          error: image.error,
+          code: 'INVALID_FILE_TYPE',
+        }, { status: 415 });
+      }
+      receiptMime = image.mime;
+      receiptExtension = image.extension;
     }
 
     const context = await lookupClientForPayment(ownerId, dni);
@@ -238,13 +256,11 @@ export async function POST(request) {
 
     let uploaded = null;
     if (!withoutReceipt) {
-      const buffer = Buffer.from(await file.arrayBuffer());
-      const extension = path.extname(file.name || '') || '.png';
-      const filename = `report_${Date.now()}_${Math.random().toString(36).slice(2, 8)}${extension}`;
-      uploaded = await saveUpload(buffer, {
+      const filename = `report_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${receiptExtension}`;
+      uploaded = await saveUpload(receiptBuffer, {
         filename,
         folder: 'payment-reports',
-        contentType: file.type || undefined,
+        contentType: receiptMime,
         userId: ownerId,
       });
     }
@@ -258,7 +274,7 @@ export async function POST(request) {
       amount,
       reportedDate,
       receiptUrl: uploaded?.url || null,
-      receiptMime: withoutReceipt ? null : (file.type || null),
+      receiptMime: withoutReceipt ? null : receiptMime,
       paidAmountBs: withoutReceipt ? paidAmountBs : null,
       notes: notes || null,
       metadata: {

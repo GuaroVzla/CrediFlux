@@ -15,9 +15,23 @@ import {
   validateLeadRequest,
 } from '@/modules/leads/service';
 import { LeadLinkError, requireLeadLinkOwner } from '@/server/leads/link-token';
+import { isLegacyAuthAllowed } from '@/server/supabase/env';
 
 // El catálogo público y el envío no pueden prerenderizarse: leen el estado actual.
 export const dynamic = 'force-dynamic';
+
+/**
+ * El enlace firmado es obligatorio en producción: sin token, la resolución del
+ * dueño caería al primer administrador y expondría datos de otro tenant.
+ * El fallback legado (dev/test) se conserva sólo detrás de isLegacyAuthAllowed.
+ */
+function requirePublicOwner(ref) {
+  const ownerId = requireLeadLinkOwner(ref);
+  if (!ownerId && !isLegacyAuthAllowed()) {
+    throw new LeadLinkError('El enlace de solicitud no es válido');
+  }
+  return ownerId;
+}
 
 function refFromRequest(request) {
   try {
@@ -42,6 +56,10 @@ export async function GET(request) {
     const url = new URL(request?.url || 'http://localhost');
     const lookupDni = url.searchParams.get('lookupDni');
     if (lookupDni) {
+      // Consultar la PII de un cliente exige el enlace firmado del tenant.
+      if (!ownerId && !isLegacyAuthAllowed()) {
+        throw new LeadLinkError('El enlace de solicitud no es válido');
+      }
       const client = await lookupPublicClientByDni({ ownerId, dni: lookupDni });
       if (!client) {
         return NextResponse.json({ success: true, found: false });
@@ -81,7 +99,7 @@ export async function POST(request) {
   try {
     const body = await request.json();
     const ref = body?.ref ?? refFromRequest(request);
-    const ownerId = requireLeadLinkOwner(ref);
+    const ownerId = requirePublicOwner(ref);
     const { products, ownerId: catalogOwnerId } = await getPublicLeadCatalog({ ownerId });
     const validated = validateLeadRequest(body, products);
     if (!validated.ok) {
@@ -135,7 +153,7 @@ export async function POST(request) {
     }, { status: 201 });
   } catch (error) {
     console.error('Lead requests POST error:', error);
-    return publicErrorResponse(error, error?.message || 'No se pudo enviar la solicitud');
+    return publicErrorResponse(error, 'No se pudo enviar la solicitud');
   }
 }
 
@@ -323,7 +341,7 @@ export async function PATCH(request) {
   } catch (error) {
     console.error('Lead requests PATCH error:', error);
     return NextResponse.json(
-      { success: false, error: error?.message || 'No se pudo resolver la solicitud' },
+      { success: false, error: 'No se pudo resolver la solicitud' },
       { status: 500 }
     );
   }

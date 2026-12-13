@@ -129,11 +129,13 @@ function requestWith(fields: Record<string, unknown>): Request {
   return { formData: async () => form } as unknown as Request
 }
 
+// Firma PNG real: el servidor valida los bytes, no el Content-Type declarado.
+const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const imageFile = {
-  size: 8,
+  size: PNG_BYTES.length,
   type: 'image/png',
   name: 'recibo.png',
-  arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+  arrayBuffer: async () => PNG_BYTES.buffer.slice(0),
 }
 
 describe('M-003: POST /api/ecommerce-handler — validación antes de OCR y persistencia', () => {
@@ -217,6 +219,22 @@ describe('M-003: POST /api/ecommerce-handler — validación antes de OCR y pers
     expect(response.status).toBe(415)
     expect(await response.json()).toMatchObject({ success: false, code: 'INVALID_FILE_TYPE' })
     expect(parseReceiptWithAI).not.toHaveBeenCalled()
+  })
+
+  it('rechaza archivos con MIME falsificado que no son imágenes reales', async () => {
+    const response = await POST(requestWith({
+      receiptFile: {
+        size: 13,
+        type: 'image/png',
+        name: 'recibo.png',
+        arrayBuffer: async () => new TextEncoder().encode('<html></html>').buffer,
+      },
+    }))
+
+    expect(response.status).toBe(415)
+    expect(await response.json()).toMatchObject({ success: false, code: 'INVALID_FILE_TYPE' })
+    expect(parseReceiptWithAI).not.toHaveBeenCalled()
+    expect(scope.saveCount).toBe(0)
   })
 
   it('persiste un registro manual completo sin pasar por el OCR', async () => {

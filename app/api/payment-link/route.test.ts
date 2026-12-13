@@ -50,6 +50,9 @@ const loan = {
   remainingPrincipal: null,
 }
 
+// Firma PNG real: el servidor valida los bytes, no el Content-Type declarado.
+const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+
 function lookupFound() {
   return {
     found: true,
@@ -125,7 +128,7 @@ describe('/api/payment-link', () => {
     form.set('loanId', 'loan_1')
     form.set('paymentType', 'cuota')
     form.set('amount', '50')
-    form.set('receiptFile', new File([Buffer.from('x')], 'voucher.png', { type: 'image/png' }))
+    form.set('receiptFile', new File([PNG_BYTES], 'voucher.png', { type: 'image/png' }))
 
     const res: any = await POST(new Request('http://localhost/api/payment-link?ref=cf1.x.y', { method: 'POST', body: form }))
     const body = await res.json()
@@ -183,7 +186,7 @@ describe('/api/payment-link', () => {
     form.set('paymentType', 'cuota')
     form.set('amount', '100')
     form.set('reportedDate', '2026-11-30')
-    form.set('receiptFile', new File([Buffer.from('x')], 'voucher.png', { type: 'image/png' }))
+    form.set('receiptFile', new File([PNG_BYTES], 'voucher.png', { type: 'image/png' }))
 
     const res: any = await POST(new Request('http://localhost/api/payment-link?ref=cf1.x.y', { method: 'POST', body: form }))
     const body = await res.json()
@@ -198,6 +201,53 @@ describe('/api/payment-link', () => {
       paymentType: 'cuota',
       amount: 100,
       receiptUrl: 'supabase://receipts/usr_1/payment-reports/x.png',
+      receiptMime: 'image/png',
     }))
+  })
+
+  it('rechaza contenido falso aunque declare image/png', async () => {
+    mocks.lookupClientForPayment.mockResolvedValue(lookupFound())
+    const form = new FormData()
+    form.set('dni', 'V-12345678')
+    form.set('loanId', 'loan_1')
+    form.set('paymentType', 'cuota')
+    form.set('amount', '100')
+    form.set('receiptFile', new File([Buffer.from('<script>alert(1)</script>')], 'voucher.png', { type: 'image/png' }))
+
+    const res: any = await POST(new Request('http://localhost/api/payment-link?ref=cf1.x.y', { method: 'POST', body: form }))
+    const body = await res.json()
+
+    expect(res.status).toBe(415)
+    expect(body.code).toBe('INVALID_FILE_TYPE')
+    expect(mocks.saveUpload).not.toHaveBeenCalled()
+    expect(mocks.insertPaymentReport).not.toHaveBeenCalled()
+  })
+
+  it('rechaza SVG y otros tipos declarados no permitidos', async () => {
+    mocks.lookupClientForPayment.mockResolvedValue(lookupFound())
+    const form = new FormData()
+    form.set('dni', 'V-12345678')
+    form.set('loanId', 'loan_1')
+    form.set('paymentType', 'cuota')
+    form.set('amount', '100')
+    form.set('receiptFile', new File([Buffer.from('<svg></svg>')], 'voucher.svg', { type: 'image/svg+xml' }))
+
+    const res: any = await POST(new Request('http://localhost/api/payment-link?ref=cf1.x.y', { method: 'POST', body: form }))
+    const body = await res.json()
+
+    expect(res.status).toBe(415)
+    expect(body.code).toBe('INVALID_FILE_TYPE')
+    expect(mocks.saveUpload).not.toHaveBeenCalled()
+  })
+
+  it('no expone mensajes internos al cliente en errores 500', async () => {
+    mocks.lookupClientForPayment.mockRejectedValue(new Error('connection to db refused: secreto'))
+
+    const res: any = await GET(new Request('http://localhost/api/payment-link?ref=cf1.x.y&dni=V-1'))
+    const body = await res.json()
+
+    expect(res.status).toBe(500)
+    expect(body.error).toBe('No se pudo consultar el cliente')
+    expect(body.error).not.toContain('secreto')
   })
 })

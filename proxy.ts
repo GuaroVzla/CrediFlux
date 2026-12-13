@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { rateLimit, type RateLimitPolicy } from '@/server/security/rate-limit';
 
 const NO_STORE = 'private, no-store, max-age=0, must-revalidate';
 
@@ -43,6 +44,57 @@ function apiUnauthorized() {
 }
 
 /**
+ * Límites de los endpoints públicos. POST (escrituras/subidas) es mucho más
+ * restrictivo que GET para no castigar la carga normal del formulario.
+ * `/api/health` queda sin límite para no romper monitoreo.
+ */
+function rateLimitPolicy(pathname: string, method: string): RateLimitPolicy | null {
+  switch (pathname) {
+    case '/api/auth':
+      return { limit: 20, windowMs: 5 * 60 * 1000 };
+    case '/api/lead-requests':
+    case '/api/payment-link':
+      return method === 'GET'
+        ? { limit: 60, windowMs: 60 * 1000 }
+        : { limit: 10, windowMs: 10 * 60 * 1000 };
+    case '/api/binance-p2p':
+      return { limit: 30, windowMs: 60 * 1000 };
+    default:
+      return null;
+  }
+}
+
+/** IP del cliente detrás de Vercel (x-forwarded-for) o proxy inverso. */
+function clientAddress(request: NextRequest): string {
+  const forwarded = request.headers.get('x-forwarded-for');
+  if (forwarded) return forwarded.split(',')[0].trim();
+  return request.headers.get('x-real-ip') || 'unknown';
+}
+
+function rateLimitedResponse(retryAfter: number) {
+  const response = NextResponse.json(
+    {
+      success: false,
+      error: 'Demasiadas solicitudes. Inténtalo de nuevo más tarde.',
+      code: 'RATE_LIMITED',
+    },
+    { status: 429 }
+  );
+  response.headers.set('Retry-After', String(retryAfter));
+  return applyNoStore(response);
+}
+
+function enforceRateLimit(request: NextRequest): NextResponse | null {
+  const { pathname } = request.nextUrl;
+  const policy = rateLimitPolicy(pathname, request.method);
+  if (!policy) return null;
+
+  const key = `${request.method}:${pathname}:${clientAddress(request)}`;
+  const result = rateLimit(key, policy);
+  return result.allowed ? null : rateLimitedResponse(result.retryAfter);
+}
+
+/**
  * Proxy de Next.js 16 (antes `middleware`): refresca la sesión de Supabase
  * en cada request y bloquea las rutas /api/* sin sesión válida.
  *
@@ -52,6 +104,10 @@ function apiUnauthorized() {
 export async function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
   const isApi = pathname.startsWith('/api/');
+  // El límite se evalúa antes de refrescar la sesión: una petición bloqueada
+  // no debe consumir llamadas a Supabase Auth.
+  const limited = enforceRateLimit(request);
+  if (limited) return limited;
   try {
     const { updateSession } = await import('@/server/supabase/middleware');
     const response = await updateSession(request);
