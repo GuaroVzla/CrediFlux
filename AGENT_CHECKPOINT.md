@@ -4,8 +4,8 @@
 
 ## Estado actual
 - **ID / tarea:** `CREDIFLUX-ECOM-PURGE-RECEIPTS-STORAGE`
-- **Actualizado:** 2026-12-13T09:26:26-04:00 · **Modelo/agente:** DeepSeek V4.1 Flash (opencode)
-- **Estado general:** `completado` (borrado de comprobantes al vaciar/eliminar registros; pendiente commit/deploy si se solicita)
+- **Actualizado:** 2026-12-13T09:40:00-04:00 · **Modelo/agente:** DeepSeek V4.1 Flash (opencode)
+- **Estado general:** `completado` (commit pusheado y desplegado en producción)
 
 ### Plan tarea actual
 | # | Paso | Estado | Artefacto / resultado |
@@ -18,7 +18,8 @@
 | 6 | Verificación | completado | `tsc --noEmit` OK; suite completa 54 archivos / 423 tests OK |
 
 ### Próximo paso inmediato
-- Revisar/validar commit y despliegue (no solicitado aún).
+- Ninguno: cambios en `main` (`b605e`, `2d412`) y despliegue producción `dpl_HoSpSHgCtSY7c9ik88s3o2VDBUyq` READY.
+- Alias producción: https://crediflux-app.vercel.app
 
 ## Estado anterior (histórico)
 - **ID / tarea:** `CREDIFLUX-ECOM-RENAME-TX-LOG`
