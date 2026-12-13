@@ -52,13 +52,42 @@ describe('M-004: ocrEngine.js — funciones puras y configuración', () => {
   })
 
   describe('extractUsdtAmount', () => {
-    it('toma la cantidad total en USDT y descarta la comisión', () => {
+    it('toma el número grande superior de una compra (= Cantidad a recibir) y descarta la comisión', () => {
+      const text = [
+        'Detalles de la Orden',
+        '+27.2 USDT',
+        'Completado',
+        'Comprar USDT',
+        'Cantidad en fiat Bs 30,000',
+        'Precio Bs 1,100.22',
+        'Cantidad a recibir 27.20 USDT',
+        'Cantidad total 27.26 USDT',
+        'Comisión -0.06 USDT',
+      ].join('\n')
+      expect(extractUsdtAmount(text)).toBe(27.2)
+    })
+
+    it('en una venta toma el número grande superior (bruto) y no la cantidad liberada', () => {
+      const text = [
+        'Detalles de la Orden',
+        '-30.22 USDT',
+        'Vender USDT',
+        'Cantidad en fiat Bs 32,700',
+        'Precio Bs 1,083.901',
+        'Cantidad total 30.22 USDT',
+        'Cantidad liberada 30.16 USDT',
+        'Comisión 0.06 USDT',
+      ].join('\n')
+      expect(extractUsdtAmount(text)).toBe(30.22)
+    })
+
+    it('si el número superior no es legible usa la primera cantidad en USDT', () => {
       const text = [
         'Vender USDT',
         'Cantidad en fiat Bs 220,000',
         'Precio Bs 1,092.502',
         'Cantidad total 201.43 USDT',
-        '[liberada] 201.37 USDT',
+        'Cantidad liberada 201.37 USDT',
         'Comisión 0.06 USDT',
       ].join('\n')
       expect(extractUsdtAmount(text)).toBe(201.43)
@@ -120,6 +149,46 @@ describe('M-004: ocrEngine.js — funciones puras y configuración', () => {
         { bankName: 'Venezuela', keywords: ['venezuela'], isActive: true },
       ]
       expect(matchBankWithPatterns(text, 'BANCO MERCANTIL', patterns)).toBe('Venezuela')
+    })
+
+    it('no usa el banco del Método de pago como emisor en una captura Binance', () => {
+      const patterns = [
+        { bankName: 'Binance Compra', keywords: ['binance compra'], isActive: true },
+        { bankName: 'Binance Venta', keywords: ['binance venta'], isActive: true },
+        { bankName: 'Venezuela', keywords: ['venezuela'], isActive: true },
+        { bankName: 'Provincial', keywords: ['provincial'], isActive: true },
+      ]
+      const compra = [
+        'Detalles de la Orden',
+        'Comprar USDT',
+        'Cantidad total 29.94 USDT',
+        'Método de pago 1 Banco de Venezuela VES',
+        'Orden número 22964108746606292992',
+      ].join('\n')
+      expect(matchBankWithPatterns(compra, 'Banco de Venezuela', patterns)).toBe('Binance Compra')
+
+      const venta = [
+        'Detalles de la Orden',
+        'Vender USDT',
+        'Cantidad total 76.32 USDT',
+        'Método de pago 1 Mercantil VES',
+      ].join('\n')
+      expect(matchBankWithPatterns(venta, 'Mercantil', patterns)).toBe('Binance Venta')
+    })
+
+    it('no empareja un comprobante bancario con un patrón Binance', () => {
+      const patterns = [
+        { bankName: 'Binance Compra', keywords: ['binance compra'], isActive: true },
+        { bankName: 'Venezuela', keywords: ['venezuela'], isActive: true },
+      ]
+      const text = [
+        'PagomóvilBDV Personas',
+        '32.700,00 Bs',
+        'Origen: 0102****0981',
+        'Banco: 0134 - BANESCO',
+        'Concepto: Binance',
+      ].join('\n')
+      expect(matchBankWithPatterns(text, '', patterns)).toBe('Venezuela')
     })
   })
 
@@ -242,6 +311,23 @@ describe('M-004: ocrEngine.js — funciones puras y configuración', () => {
       const structured = structurePlainOcrText(binanceVentaText, binancePatterns)
       expect(structured.counterpartyAlias).toBe('vev')
     })
+
+    it('extrae Apodo del vendedor/comprador como cliente Binance', () => {
+      const compraText = [
+        'Detalles de la Orden',
+        '+27.20 USDT',
+        'Comprar USDT',
+        'Cantidad a recibir 27.20 USDT',
+        'Apodo del vendedor P2P-1125e0rg',
+        'Necesito ayuda',
+      ].join('\n')
+      expect(extractBinanceCounterparty(compraText)).toBe('P2P-1125e0rg')
+      const structured = structurePlainOcrText(compraText, binancePatterns)
+      expect(structured.counterpartyAlias).toBe('P2P-1125e0rg')
+
+      expect(extractBinanceCounterparty('Apodo del comprador CryptoVendedor99')).toBe('CryptoVendedor99')
+      expect(extractBinanceCounterparty('Alias del comprador\nvev')).toBe('vev')
+    })
   })
 
   describe('structurePlainOcrText', () => {
@@ -297,6 +383,40 @@ describe('M-004: ocrEngine.js — funciones puras y configuración', () => {
       const result = structurePlainOcrText(text, [], 'Binance Compra')
       expect(result.bancoOrigen).toBe('Binance Compra')
       expect(result.bankMatchSource).toBe('visual-pattern')
+    })
+
+    it('no toma el banco del Método de pago como emisor en una captura Binance', () => {
+      const text = [
+        'Detalles de la Orden',
+        'Comprar USDT',
+        'Cantidad total 29.94 USDT',
+        'Método de pago 1 Banco de Venezuela VES',
+        'Orden número 22964108746606292992',
+      ].join('\n')
+      const patterns = [
+        { bankName: 'Binance Compra', keywords: ['binance compra'], isActive: true },
+        { bankName: 'Binance Venta', keywords: ['binance venta'], isActive: true },
+        { bankName: 'Venezuela', keywords: ['venezuela'], isActive: true },
+      ]
+      const result = structurePlainOcrText(text, patterns)
+      expect(result.bancoOrigen).toBe('Binance Compra')
+      expect(result.origenComprobante).toBe('binance')
+    })
+
+    it('descarta un patrón visual bancario en una captura Binance', () => {
+      const text = [
+        'Detalles de la Orden',
+        'Vender USDT',
+        'Cantidad total 76.32 USDT',
+        'Método de pago 1 Mercantil VES',
+      ].join('\n')
+      const patterns = [
+        { bankName: 'Binance Venta', keywords: ['binance venta'], isActive: true },
+        { bankName: 'Mercantil', keywords: ['mercantil'], isActive: true },
+      ]
+      const result = structurePlainOcrText(text, patterns, 'Mercantil')
+      expect(result.bancoOrigen).toBe('Binance Venta')
+      expect(result.bankMatchSource).toBe('text-pattern')
     })
 
     it('no usa el banco del bloque Destino como banco emisor', () => {

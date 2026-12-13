@@ -472,12 +472,16 @@ export function extractVenezuelanAmount(rawText) {
 }
 
 /**
- * Extrae el alias de la contraparte en capturas de Binance (ej. "Alias del comprador").
+ * Extrae el alias/apodo de la contraparte en capturas de Binance.
+ * Binance alterna entre "Alias del comprador/vendedor" y
+ * "Apodo del comprador/vendedor" según idioma/versión de la app.
  */
 export function extractBinanceCounterparty(rawText) {
   const text = String(rawText || '');
   if (!text) return '';
-  const match = text.match(/(?:alias\s+del\s+(?:comprador|vendedor)|counterparty(?:'s)?\s+(?:nickname|name))[ \t]*[:\-]?[ \t]*([^\n\r]+)/i);
+  const match = text.match(
+    /(?:(?:alias|apodo)\s+del\s+(?:comprador|vendedor)|counterparty(?:'s)?\s+(?:nickname|name)|(?:buyer|seller)\s+(?:nickname|alias))[ \t]*[:\-]?[ \t]*(?:\r?\n[ \t]*)?([^\n\r]+)/i
+  );
   if (!match) return '';
   const value = String(match[1] || '')
     .replace(/\s+/g, ' ')
@@ -490,8 +494,11 @@ export function extractBinanceCounterparty(rawText) {
 }
 
 /**
- * Extrae la cantidad de USDT de una captura de Binance. Prioriza etiquetas como
- * "Cantidad total", "Monto total" o "Recibes" y descarta la comisión.
+ * Extrae la cantidad de USDT de una captura de Binance. El monto correcto es el
+ * número grande de la parte superior del comprobante (con signo + o -): en las
+ * compras coincide con "Cantidad a recibir" y en las ventas con el bruto de la
+ * orden. La comisión se descarta y, si el número superior no fue legible, se
+ * usa la primera cantidad con USDT que aparezca en el texto.
  */
 export function extractUsdtAmount(rawText) {
   if (typeof rawText === 'number' && Number.isFinite(rawText)) {
@@ -500,18 +507,15 @@ export function extractUsdtAmount(rawText) {
   let text = String(rawText || '');
   if (!text) return 0;
 
-  // La comisión también viene en USDT: se elimina para no tomarla por el monto.
-  text = text.replace(/(?:comisi[oó]n|fee)\s*[:\-]?\s*[\d.,]+\s*(?:USDT|USD₮)/gi, ' ');
+  // La comisión también viene en USDT (a veces con signo): se elimina para no
+  // tomarla por el monto.
+  text = text.replace(/(?:comisi[oó]n|fee)\s*[:\-]?\s*[+-]?[\d.,]+\s*(?:USDT|USD₮)/gi, ' ');
 
-  const patterns = [
-    /(?:cantidad|monto|importe|total)\s*(?:total|recibida?|liberada?)?\s*[:\-]?\s*([\d.,]+)\s*(?:USDT|USD₮)/i,
-    /(?:recib(?:es|ir[aá]s|ido)|you\s*(?:will\s*)?(?:receive|get))\s*[:\-]?\s*([\d.,]+)\s*(?:USDT|USD₮)/i,
-    /([\d.,]+)\s*(?:USDT|USD₮)/i,
-  ];
-
-  for (const pattern of patterns) {
-    const match = text.match(pattern);
-    if (!match) continue;
+  // El importe principal es el primero que aparece en USDT (parte superior):
+  // "+27.20 USDT", "-30.22 USDT" o, si el OCR no leyó el número grande,
+  // "Cantidad total 201.43 USDT". NO se usa "Cantidad liberada" ni la comisión.
+  const matches = text.matchAll(/[+-]?\s*([\d.,]+)\s*(?:USDT|USD₮)/gi);
+  for (const match of matches) {
     const value = parseVenezuelanNumber(match[1]);
     if (value > 0) return value;
   }
@@ -608,13 +612,26 @@ export function matchBankWithPatterns(detectedText, detectedBank, patterns = [])
   const direction = detectOperationDirection(detectedText);
   const source = detectReceiptSource(detectedText);
 
+  // El origen del comprobante define la familia de patrones válida. En una
+  // captura de Binance, "Método de pago: Banco de Venezuela/Provincial/
+  // Mercantil" es el banco con el que se pagó, NO el emisor del comprobante:
+  // si se le deja competir, su palabra clave (más larga) gana al patrón
+  // Binance y el registro queda con banco emisor errado.
+  const isBinanceReceipt = source === 'binance';
+  const isBankReceipt = source === 'banco';
+
   let best = null;
   for (const pat of activePatterns) {
     const bankNameLower = String(pat.bankName || '').toLowerCase();
     const keywords = Array.isArray(pat.keywords) ? pat.keywords : [];
     const identity = `${bankNameLower} ${keywords.join(' ').toLowerCase()}`;
-    const patternDirection = detectOperationDirection(identity);
     const patternIsBinance = /\bbinance\b/.test(identity);
+
+    // Cada comprobante solo compite contra los patrones de su familia.
+    if (isBinanceReceipt && !patternIsBinance) continue;
+    if (isBankReceipt && patternIsBinance) continue;
+
+    const patternDirection = detectOperationDirection(identity);
 
     let score = 0;
     // El código SUDEBAN de la cuenta de origen manda sobre una línea "Banco:"
@@ -658,7 +675,12 @@ export function matchBankWithPatterns(detectedText, detectedBank, patterns = [])
     if (!best || score > best.score) best = { pat, score };
   }
 
-  return best ? best.pat.bankName : (detectedBank || codeBank || 'Desconocido');
+  if (best) return best.pat.bankName;
+  // Sin patrón Binance registrado, una captura de Binance nunca debe caer en
+  // el nombre del banco de pago: se marca como Binance y el operador podrá
+  // afinar el patrón concreto (Compra/Venta) por la dirección del texto.
+  if (isBinanceReceipt) return detectedBank || 'Binance';
+  return detectedBank || codeBank || 'Desconocido';
 }
 
 /**
@@ -676,8 +698,13 @@ export function detectReceiptSource(rawText, modelHint = null) {
   const text = String(rawText || '').toLowerCase();
   // Señales inequívocas de Binance/cripto. Se evalúan antes que las bancarias
   // porque una captura P2P de Binance suele incluir también el banco de pago.
-  if (/binance|usdt|usd[\s-]?t|tether|trc20|erc20|bep20/.test(text)) return 'binance';
-  if (/banco|pago\s*m[oó]vil|transferencia|beneficiario|titular|sudeban|\bbs\.?\b|bol[ií]vares|\bves\b|referencia\s*bancaria/.test(text)) return 'banco';
+  if (/usdt|usd[\s-]?t|tether|trc20|erc20|bep20|\bp2p\b|detalles\s+de\s+la\s+orden|order\s+details/.test(text)) return 'binance';
+
+  const hasBankSignals = /banco|pago\s*m[oó]vil|transferencia|beneficiario|titular|sudeban|\bbs\.?\b|bol[ií]vares|\bves\b|referencia\s*bancaria/.test(text);
+  // La palabra "Binance" puede aparecer solo como concepto en un pago móvil
+  // bancario ("Concepto: Binance 600"); no basta por sí sola para clasificar.
+  if (/binance/.test(text)) return hasBankSignals ? 'banco' : 'binance';
+  if (hasBankSignals) return 'banco';
   return 'desconocido';
 }
 
@@ -740,9 +767,16 @@ export function reconcileBankWithReceiptDirection(bankName, rawText, patterns = 
 export function resolveTrustedVisualBank(visualBankName, rawText, modelHint = null) {
   const name = String(visualBankName || '').trim();
   if (!name) return null;
-  if (/\bbinance\b/i.test(name) && detectReceiptSource(rawText, modelHint) !== 'binance') {
-    return null;
-  }
+
+  const source = detectReceiptSource(rawText, modelHint);
+  const visualIsBinance = /\bbinance\b/i.test(name);
+
+  // La firma visual y el texto deben pertenecer a la misma familia. Una
+  // captura bancaria comparte encuadre/fondo con las de Binance (y viceversa),
+  // así que un falso positivo visual no debe imponer el banco emisor.
+  if (visualIsBinance && source !== 'binance') return null;
+  if (!visualIsBinance && source === 'binance') return null;
+
   return name;
 }
 
@@ -1058,7 +1092,9 @@ REGLAS ESTRICTAS DE EXTRACCIÓN FINANCIERA VENEZOLANA:
    - En capturas de Binance usa el "Orden número" / "Order number" (puede ser largo, solo dígitos).
 
 5. ALIAS CONTRAPARTE (aliasContraparte) — SOLO Binance:
-   - El nombre/alias que aparece como "Alias del comprador" o "Alias del vendedor".
+   - El nombre/alias/apodo de la contraparte, sin importar si la etiqueta dice
+     "Alias del comprador/vendedor" o "Apodo del comprador/vendedor"
+     (en inglés "Buyer/Seller nickname").
    - Si no es Binance o no aparece, devuelve "".
 
 6. ORIGEN DEL COMPROBANTE (origenComprobante):
@@ -1067,11 +1103,13 @@ REGLAS ESTRICTAS DE EXTRACCIÓN FINANCIERA VENEZOLANA:
    - "desconocido" si no es posible determinarlo con certeza.
 
 7. MONTO EN USDT (montoUsdt) — SOLO capturas de Binance:
-   - Es la cantidad de USDT de la operación, normalmente en la parte superior de la imagen:
-     "Cantidad total 201.43 USDT", "Monto total", "Recibes", "You receive".
-   - Devuelve el número puro (ej: 201.43). NO uses la comisión
-     ("Comisión 0.06 USDT") ni el monto en bolívares convertido a dólares.
-   - Si el comprobante no es de Binance, devuelve 0.
+   - Es SIEMPRE el número grande de la parte superior de la captura, con su signo (+/-).
+     En una COMPRA coincide con "Cantidad a recibir" (ej: "+27.20 USDT").
+     En una VENTA es el bruto mostrado arriba (ej: "-30.22 USDT").
+   - NO uses "Cantidad total" cuando difiera del número superior, ni "Cantidad liberada",
+     ni la comisión ("Comisión 0.06 USDT"), ni el monto en bolívares convertido a dólares.
+   - Si el número superior no es legible, usa la primera cantidad con USDT que aparezca.
+   - Devuelve el número puro positivo (ej: 27.20). Si el comprobante no es de Binance, devuelve 0.
 
 Responde ÚNICAMENTE en JSON válido con este formato:
 {
