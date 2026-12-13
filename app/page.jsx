@@ -1892,7 +1892,10 @@ export default function CrediFluxApp() {
         ...prev,
         file,
         filePreview: URL.createObjectURL(file),
-        ocrExtracted: null
+        ocrExtracted: null,
+        // La fecha del registro debe ser la del sistema al cargar la imagen, no la del comprobante.
+        date: todayLocalIso(),
+        dateTouched: false
       };
     });
   };
@@ -1933,9 +1936,10 @@ export default function CrediFluxApp() {
       if (dolarRates?.oficial) {
         formData.append('bcvRate', dolarRates.oficial.toString());
       }
-      // La fecha del formulario sólo debe imponerse si el operador la cambió:
-      // de lo contrario manda la fecha impresa en el comprobante (OCR).
-      if (ocrForm.dateTouched && ocrForm.date) formData.append('date', ocrForm.date);
+      // La fecha del registro usa la fecha del sistema (al cargar la imagen) o la
+      // que el operador ajuste manualmente; nunca la fecha impresa en el comprobante.
+      const recordDate = (ocrForm.dateTouched && ocrForm.date) ? ocrForm.date : todayLocalIso();
+      formData.append('date', recordDate);
       if (String(ocrForm.operationRate).trim() !== '') {
         formData.append('operationRate', String(ocrForm.operationRate).trim());
       }

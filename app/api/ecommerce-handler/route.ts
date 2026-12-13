@@ -479,7 +479,11 @@ export async function POST(request: Request) {
     const bankOrigin = bancoEmisor;
     const bankDestination = isManual ? 'Desconocido' : (ocrData.bancoDestino || 'Desconocido');
     const finalRef = manualRef || ocrData.referencia || ('REF-' + Date.now().toString().slice(-6));
-    const finalDate = manualDate || ocrData.fecha || new Date().toISOString().split('T')[0];
+    const submittedDate = String(manualDate || '').trim();
+    // La fecha del registro es la del sistema al momento de la carga (enviada por
+    // el cliente) o la ajustada manualmente por el operador. Nunca se usa la fecha
+    // impresa en el comprobante OCR.
+    const finalDate = submittedDate || new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Caracas' }).format(new Date());
 
     const counterpartyAlias = !isManual && receiptSource === 'binance'
       ? String(ocrData.counterpartyAlias || '').trim().slice(0, 60)
