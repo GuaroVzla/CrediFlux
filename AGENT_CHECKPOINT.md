@@ -4,8 +4,8 @@
 
 ## Estado actual
 - **ID / tarea:** `CREDIFLUX-QA-FIXES-P0-P1`
-- **Actualizado:** 2026-12-13T10:12:00-04:00 · **Modelo/agente:** Big Pickle (opencode)
-- **Estado general:** `completado` (QA-001…QA-008 aplicados, verificados, committeados, pusheados y desplegados)
+- **Actualizado:** 2026-12-13T10:38:00-04:00 · **Modelo/agente:** Big Pickle (opencode)
+- **Estado general:** `completado` (QA-001…QA-008 aplicados y verificados; nuevo fix OCR + commit + push + deploy)
 
 ### Plan tarea actual
 | # | Paso | Estado | Artefacto / resultado |
@@ -17,11 +17,12 @@
 | 5 | QA-004 errores genéricos | completado | `payment-link`, `lead-requests` y `binance-p2p` registran el detalle en logs y devuelven texto público genérico |
 | 6 | QA-007 CSP | completado | `next.config.mjs`: CSP estática (`default-src 'self'`, `object-src 'none'`, Supabase + dolarapi en `connect-src`); e2e valida la cabecera |
 | 7 | QA-008 MIME por firma | completado | `server/security/image-signature.ts` (PNG/JPEG/WebP por magic bytes, rechaza SVG/HTML/MIME falsificado) usado en `payment-link`, `ecommerce-handler` y `receipt-patterns` |
-| 8 | Verificación | completado | `tsc --noEmit` OK; 58 archivos / 445 tests OK; `next build` OK; e2e 3/3 OK |
-| 9 | Commit + push + deploy | completado | Commit `f88b3` en `main` pusheado a `origin/main`; Vercel producción `crediflux-app` READY (dpl_AhVvoPawXLcSgJCjKeXBwLxbfJ46), https://crediflux-app.vercel.app (HTTP 200 en `/api/health`) |
+| 8 | Fix OCR fecha registro | completado | `app/page.jsx` + `app/api/ecommerce-handler/route.ts`: la fecha del registro ahora es la del sistema al cargar la imagen, no la impresa en el comprobante; `todayLocalIso()` como default; operador puede ajustarla manualmente |
+| 9 | Verificación | completado | `tsc --noEmit` OK; 58 archivos / 445 tests OK; `next build` OK; e2e 3/3 OK |
+| 10 | Commit + push + deploy | completado | Commit `af949` en `main` pusheado a `origin/main`; Vercel producción `crediflux-app` READY (dpl_CbKKmcQEpN9k4wrqnSxC5jAzHJ4u), https://crediflux-app.vercel.app (HTTP 200 en `/api/health`) |
 
 ### Próximo paso inmediato
-- Ninguno. QA P0/P1/P2 desplegado en producción.
+- Ninguno. QA P0/P1/P2 + fix OCR fecha desplegado en producción.
 
 ## Estado anterior (histórico)
 - **ID / tarea:** `CREDIFLUX-ECOM-RENAME-TX-LOG`
