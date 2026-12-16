@@ -26,9 +26,10 @@
 | 14 | Tasa P2P de la tabla a 2 decimales | completado | `app/page.jsx`: `maximumFractionDigits: 2` en columna Tasa P2P; tsc OK y 26/26 tests `page.test.ts` OK |
 | 15 | Renombrar check a "Aplica si es Pago Movil (0.30%)" | completado | `app/page.jsx`: solo texto del label; tsc OK y 26/26 tests OK |
 | 16 | CAPITAL P2P constante en todos los filtros | completado | `app/page.jsx`: `calcCapitalP2PUSD` = capital registrado + ganancias P2P y cambios acumulados historicos (ya no usa el KPI del periodo); test `page.test.ts` actualizado; tsc OK y 26/26 tests OK |
+| 17 | Commit + push + deploy | completado | Commit `8582c` en `main` pusheado a `origin/main`; Vercel produccion READY `dpl_3gQU6tehd8xQvfpZcJ8hv717MCvh`, https://crediflux-app.vercel.app (`/api/health` HTTP 200) |
 
 ### Proximo paso inmediato
-- Ninguno. Pendiente commit/despliegue cuando se solicite.
+- Ninguno. Local, GitHub y Vercel sincronizados.
 
 ## Estado actual
 - **ID / tarea:** `CREDIFLUX-ECOM-MANUAL-USDT-RATE`
