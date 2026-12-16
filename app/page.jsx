@@ -3197,7 +3197,7 @@ export default function CrediFluxApp() {
                   </div>
                   <span className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-400 shrink-0"><Landmark className="w-5 h-5" /></span>
                 </div>
-                <div className="mt-3 flex flex-wrap gap-1.5">
+                <div className="mt-3 flex flex-col items-start gap-1.5">
                   <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">Patrimonio {fmtUsd(capitalSummary.netCapital)}</span>
                   <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-300 border border-rose-500/20">Préstamos {fmtUsd(operatingCapital.capitalInLoans)}</span>
                   <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20">Inventario {fmtUsd(operatingCapital.capitalInInventory)}</span>
