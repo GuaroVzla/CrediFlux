@@ -3043,9 +3043,10 @@ export default function CrediFluxApp() {
             gananciaFinUsd, gananciaFinBs, ecomVentasUsdPeriodo, ecomVentasBsPeriodo,
             gananciaEcomUsd, gananciaEcomBs, totalGananciasUsd, totalGananciasBs,
             cambiosEcomUsd, cambiosEcomBs, rendimientoUsd, rendimientoBs,
-            entradasPeriodoUsd, flujoNetoUsd, roiGlobal, activeLoansKpi, carteraActivaUsd,
+            entradasPeriodoUsd, roiGlobal, activeLoansKpi, carteraActivaUsd,
             desembolsosPrestamosUsd, recuperacionesCapitalUsd, inventarioUsd,
             comprasEcomAcumuladasUsd, ventasEcomAcumuladasUsd, gananciaEcomAcumuladaUsd,
+            capitalP2PUsd,
             operatingCapital, recentCapitalMovements, monthNameFor,
           } = dashboardMetrics;
 
@@ -3191,9 +3192,8 @@ export default function CrediFluxApp() {
               <div className={`${card} p-5`}>
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Capital operativo disponible</p>
+                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">CAPITAL FINANCIAMIENTOS</p>
                     <h3 className={`mt-1 text-2xl font-extrabold tabular-nums truncate ${operatingCapital.available >= 0 ? 'text-slate-200' : 'text-rose-400'}`}>{fmtUsd(operatingCapital.available)}</h3>
-                    <p className="mt-1 text-xs text-slate-400">Patrimonio − préstamos − inventario · e-commerce solo si hay pérdida</p>
                   </div>
                   <span className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-400 shrink-0"><Landmark className="w-5 h-5" /></span>
                 </div>
@@ -3201,29 +3201,22 @@ export default function CrediFluxApp() {
                   <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">Patrimonio {fmtUsd(capitalSummary.netCapital)}</span>
                   <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-300 border border-rose-500/20">Préstamos {fmtUsd(operatingCapital.capitalInLoans)}</span>
                   <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20">Inventario {fmtUsd(operatingCapital.capitalInInventory)}</span>
-                  <span className={`px-2 py-0.5 rounded-full text-xs font-semibold border ${operatingCapital.ecommerceNetProfit < 0 ? 'bg-rose-500/10 text-rose-300 border-rose-500/20' : 'bg-slate-700/40 text-slate-300 border-slate-600/40'}`}>E-commerce {fmtUsd(operatingCapital.ecommerceNetProfit)}</span>
                 </div>
               </div>
 
-              {/* Flujo del período */}
+              {/* CAPITAL P2P */}
               <div className={`${card} p-5`}>
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Flujo del período</p>
-                    <h3 className={`mt-1 text-2xl font-extrabold tabular-nums truncate ${flujoNetoUsd >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {flujoNetoUsd >= 0 ? '+' : '−'}{fmtUsd(Math.abs(flujoNetoUsd))}
+                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">CAPITAL P2P</p>
+                    <h3 className={`mt-1 text-2xl font-extrabold tabular-nums truncate ${capitalP2PUsd >= 0 ? 'text-indigo-300' : 'text-rose-400'}`}>
+                      {fmtUsd(capitalP2PUsd)}
                     </h3>
-                    <p className="mt-1 text-xs text-slate-400">
-                      Entradas {fmtUsd(entradasPeriodoUsd)} − Capital recuperado {fmtUsd(capitalPrestamosRecuperadoUsd)} − Egresos {fmtUsd(totalEgresosUsd)}
-                    </p>
                   </div>
-                  <span className={`p-2.5 rounded-xl shrink-0 ${flujoNetoUsd >= 0 ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/10 text-rose-400'}`}>
-                    {flujoNetoUsd >= 0 ? <ArrowUpRight className="w-5 h-5" /> : <ArrowDownRight className="w-5 h-5" />}
+                  <span className={`p-2.5 rounded-xl shrink-0 ${capitalP2PUsd >= 0 ? 'bg-indigo-500/10 text-indigo-400' : 'bg-rose-500/10 text-rose-400'}`}>
+                    <Wallet className="w-5 h-5" />
                   </span>
                 </div>
-                <p className="mt-3 text-xs text-slate-400">
-                  {dashPeriodLabel} • el capital devuelto por préstamos en efectivo no se cuenta como ingreso; los egresos siguen siendo solo operativos
-                </p>
               </div>
 
               {/* Rendimiento / Ganancias */}
@@ -3276,15 +3269,10 @@ export default function CrediFluxApp() {
                     </div>
                     <span className="p-2 rounded-xl bg-rose-500/10 text-rose-400"><ArrowDownRight className="w-5 h-5" /></span>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
-                    <div className="p-2.5 rounded-xl bg-slate-800/40 border border-slate-700/50">
-                      <p className="text-xs text-slate-400">Total USD</p>
-                      <p className="text-lg font-extrabold text-slate-200 tabular-nums">{fmtUsd(totalEgresosUsd)}</p>
-                    </div>
-                    <div className="p-2.5 rounded-xl bg-slate-800/40 border border-slate-700/50">
-                      <p className="text-xs text-slate-400">Total Bs</p>
-                      <p className="text-lg font-extrabold text-rose-300 tabular-nums">{fmtBs(totalEgresosBs)}</p>
-                    </div>
+                  <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/20 mb-3">
+                    <p className="text-xs text-rose-400/80 uppercase tracking-wide font-semibold">Consolidado en bolívares</p>
+                    <p className="mt-1 text-2xl font-extrabold text-slate-200 tabular-nums">{fmtBs(totalEgresosBs)}</p>
+                    <p className="text-xs text-slate-400 mt-0.5">Equivalente: {fmtUsd(totalEgresosUsd)}</p>
                   </div>
                   <div className="space-y-2">
                     {egresos.map((item) => (
@@ -3300,7 +3288,6 @@ export default function CrediFluxApp() {
                       </div>
                     ))}
                   </div>
-                  <p className="mt-3 text-xs text-slate-400 leading-relaxed">El capital invertido y los financiamientos otorgados no se incluyen: son recuperables y no representan gasto operativo.</p>
                 </div>
 
                 {/* Entradas */}
@@ -3660,7 +3647,7 @@ export default function CrediFluxApp() {
                     <Coins className="w-5 h-5 text-emerald-400" />
                     Capital operativo
                   </h2>
-                  <p className="text-xs text-slate-400 mt-0.5">Caja disponible tras desembolsos e inventario; e-commerce se descuenta solo si hay pérdida. El patrimonio se mantiene aparte para ROI y retiros.</p>
+                  <p className="text-xs text-slate-400 mt-0.5">Caja disponible tras desembolsos e inventario, más las ganancias de financiamiento reinvertidas. E-commerce no forma parte de este capital. El patrimonio se mantiene aparte para ROI y retiros.</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <button type="button"
@@ -3677,7 +3664,7 @@ export default function CrediFluxApp() {
                 <div className="p-3.5 rounded-xl border border-emerald-500/20 bg-emerald-500/5">
                   <p className="text-xs font-semibold uppercase tracking-wide text-emerald-400/80">Capital operativo disponible</p>
                   <p className={`mt-1 text-xl font-extrabold tabular-nums ${operatingCapital.available >= 0 ? 'text-slate-200' : 'text-rose-400'}`}>{fmtUsd(operatingCapital.available)}</p>
-                  <p className="text-xs text-slate-400 mt-0.5">Préstamos {fmtUsd(operatingCapital.capitalInLoans)} · Inventario {fmtUsd(operatingCapital.capitalInInventory)} · E-commerce {fmtUsd(operatingCapital.ecommerceNetProfit)}</p>
+                  <p className="text-xs text-slate-400 mt-0.5">Préstamos {fmtUsd(operatingCapital.capitalInLoans)} · Inventario {fmtUsd(operatingCapital.capitalInInventory)}</p>
                 </div>
                 <div className="p-3.5 rounded-xl border border-slate-800/80 bg-slate-950/20">
                   <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Capital invertido neto</p>

@@ -231,12 +231,57 @@ export function computeDashboardMetrics(input: DashboardMetricsInput) {
     .filter((t: any) => t?.type === 'venta')
     .reduce((sum: number, t: any) => sum + Math.max(0, Number(t.amountUSD) || 0), 0);
   const gananciaEcomAcumuladaUsd = ventasEcomAcumuladasUsd - comprasEcomAcumuladasUsd;
+
+  // CAPITAL P2P del dashboard: capital registrado + ganancia P2P acumulada
+  // (compras − ventas) + ganancia acumulada de cambios. Mismo criterio que el
+  // KPI de E-commerce y sin filtro de período.
+  const capitalP2PRegisteredUsd = ecommerceTransactions
+    .filter((t: any) => t?.metadata?.channel === 'capital_p2p')
+    .reduce((sum: number, t: any) => sum + Math.max(0, Number(t.amountUSD) || Number(t.amount) || 0), 0);
+  const capitalP2PProfitUsd = ecomOperationalTxs.reduce((sum: number, t: any) => {
+    const usd = Number(t.amountUSD) || Number(t.amount) || 0;
+    if (t?.type === 'compra') return sum + usd;
+    if (t?.type === 'venta') return sum - usd;
+    return sum;
+  }, 0);
+  const capitalP2PChangesUsd = ecommerceTransactions
+    .filter((t: any) => isChangeEcom(t))
+    .reduce((sum: number, t: any) => {
+      const stored = Number(t?.metadata?.profitUsd);
+      if (Number.isFinite(stored)) return sum + stored;
+      const amount = Number(t.amountUSD) || 0;
+      const percentage = Number(t?.metadata?.percentage) || 0;
+      return sum + (amount * percentage) / 100;
+    }, 0);
+  const capitalP2PUsd = Number(
+    (capitalP2PRegisteredUsd + capitalP2PProfitUsd + capitalP2PChangesUsd).toFixed(2),
+  );
+
+  // Ganancias realizadas acumuladas que se reinvierten en el capital de
+  // financiamientos: solo intereses cobrados (pagos). E-commerce y cambios no
+  // se incluyen en este capital.
+  const recoveredCapitalForProfitAll: Record<string, number> = {};
+  let gananciaFinAcumuladaUsd = 0;
+  payments.forEach((p: any) => {
+    const loan = loansById[p.loanId];
+    if (isCapitalLoan(loan)) {
+      const disbursed = loanFinancedUsd(loan);
+      const before = recoveredCapitalForProfitAll[loan.id] || 0;
+      const capitalPart = Math.min(Math.max(0, paymentRecoveredCapitalUsd(loan, p)), Math.max(0, disbursed - before));
+      recoveredCapitalForProfitAll[loan.id] = before + capitalPart;
+      gananciaFinAcumuladaUsd += Math.max(0, (Number(p.amount) || 0) - capitalPart);
+      return;
+    }
+    gananciaFinAcumuladaUsd += paymentRealizedProfitUsd(loan, p);
+  });
+  const gananciasReinvertidasUsd = Number(gananciaFinAcumuladaUsd.toFixed(2));
+
   const operatingCapital = computeOperatingCapital({
     netCapital,
     disbursedLoans: desembolsosPrestamosUsd,
     recoveredPrincipal: recuperacionesCapitalUsd,
     inventoryCost: inventarioUsd,
-    ecommerceNetProfit: gananciaEcomAcumuladaUsd,
+    accumulatedProfit: gananciasReinvertidasUsd,
   });
 
   const recentCapitalMovements = capitalMovements.slice(0, 6);
@@ -296,6 +341,7 @@ export function computeDashboardMetrics(input: DashboardMetricsInput) {
     comprasEcomAcumuladasUsd,
     ventasEcomAcumuladasUsd,
     gananciaEcomAcumuladaUsd,
+    capitalP2PUsd,
     operatingCapital,
     recentCapitalMovements,
     monthNameFor,

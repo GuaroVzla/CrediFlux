@@ -56,6 +56,7 @@ describe('computeDashboardMetrics', () => {
     expect(m.gananciaEcomUsd).toBe(200)
     expect(m.totalGananciasUsd).toBe(320)
     expect(m.flujoNetoUsd).toBe(230)
+    expect(m.capitalP2PUsd).toBe(-400)
     expect(m.roiGlobal).toBeCloseTo(3.2)
   })
 
@@ -94,7 +95,7 @@ describe('computeDashboardMetrics', () => {
     expect(m.carteraActivaUsd).toBe(3100)
     expect(m.desembolsosPrestamosUsd).toBe(3600)
     expect(m.recuperacionesCapitalUsd).toBe(100)
-    expect(m.operatingCapital.available).toBe(6410)
+    expect(m.operatingCapital.available).toBe(6730)
     expect(m.operatingCapital.capitalInLoans).toBe(3500)
   })
 
