@@ -215,7 +215,7 @@ describe('M-009: page.jsx — invariantes de paginación y sesión', () => {
     expect(source).toContain('Préstamos {fmtUsd(operatingCapital.capitalInLoans)}')
 
     // El capital invertido neto se conserva para ROI y para el tope de retiros.
-    expect(dashboardMetricsSource).toContain('const roiGlobal = netCapital > 0')
+    expect(dashboardMetricsSource).toContain('const roiGlobal = patrimonioInvertidoUsd > 0')
     expect(source).toContain('Máximo retirable: <strong>{fmtUsd(capitalSummary.netCapital)}</strong>')
   })
 
@@ -231,21 +231,29 @@ describe('M-009: page.jsx — invariantes de paginación y sesión', () => {
     expect(source).toContain('const calcGananciasUSD = Number((calcComprasUSD - calcVentasUSD).toFixed(2))')
     expect(source).toContain('const resolveTxBcvRate = (tx) =>')
     expect(source).toContain('const calcGananciasBs = Number(calcEcomTransactions.reduce')
-    expect(source).toContain('Capital consumido')
+    expect(source).toContain('Ganancias P2P')
+    expect(source).not.toContain('Capital consumido')
+    expect(source).not.toContain('Capital recuperado')
     expect(source).toContain("fd.append('capitalP2P', 'true')")
     expect(source).toContain('capitalP2P: true')
     expect(source).toContain('handleSaveCapitalP2P')
     expect(source).toContain('handleDeleteCapitalP2P')
     expect(dashboardMetricsSource).toContain("t?.metadata?.channel !== 'capital_p2p'")
+    expect(source).toContain('Patrimonio {fmtUsd(capitalP2PRegisteredUsd)}')
+    expect(source).toContain('Ganancia P2P {fmtUsd(capitalP2PProfitUsd)}')
+    expect(source).toContain('Ganancia Cambios {fmtUsd(capitalP2PChangesUsd)}')
   })
 
-  it('convierte a USD cada fila en Bs con la tasa BCV de su fecha antes de sumar', () => {
+  it('suma el Monto USD guardado por fila y solo deriva con BCV de su fecha si falta', () => {
     expect(source).toContain('const bsToUsdAtTransactionDate = (tx) =>')
     expect(source).toContain('return amountBs / rate')
-    expect(source).toContain('const calcComprasBsUSD = Number(calcEcomTransactions')
-    expect(source).toContain('const calcVentasBsUSD = Number(calcEcomTransactions')
-    expect(source).toContain('${calcComprasBsUSD.toLocaleString')
-    expect(source).toContain('${calcVentasBsUSD.toLocaleString')
+    expect(source).toContain('const txUsdAmount = (tx) => {')
+    expect(source).toContain('if (Number.isFinite(stored) && stored > 0) return stored')
+    expect(source).toContain('return bsToUsdAtTransactionDate(tx)')
+    expect(source).toContain('const calcComprasUSD = Number(calcEcomTransactions')
+    expect(source).toContain('const calcVentasUSD = Number(calcEcomTransactions')
+    expect(source).toContain('${calcComprasUSD.toLocaleString')
+    expect(source).toContain('${calcVentasUSD.toLocaleString')
     // No se debe dividir el acumulado total de Bs entre una tasa única.
     expect(source).not.toContain('calcComprasBs / resolveTxBcvRate')
     expect(source).not.toContain('calcVentasBs / resolveTxBcvRate')

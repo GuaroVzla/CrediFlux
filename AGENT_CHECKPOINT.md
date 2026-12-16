@@ -3,6 +3,95 @@
 > Reglas completas: AGENTS.md -> "Checkpoint de ejecucion". Archivo conciso; sin logs.
 
 ## Estado actual
+- **ID / tarea:** `CREDIFLUX-ECOM-KPI-COMPRAS-VENTAS-USD`
+- **Actualizado:** 2026-12-16T11:55:00-04:00 - **Modelo/agente:** DeepSeek V4.1 Flash (opencode)
+- **Estado general:** `completado`
+
+### Plan tarea actual
+| # | Paso | Estado | Artefacto / resultado |
+|---|------|--------|-----------------------|
+| 1 | Total Compras/Ventas usan el Monto USD real de cada fila (manual = Monto USDT; OCR = Bs/BCV de su fecha), con fallback BCV por fila | completado | `app/page.jsx`: `txUsdAmount` + `calcComprasUSD`/`calcVentasUSD`; tarjetas muestran esos valores en USD; Bs se mantiene como suma de `amountBs` |
+| 2 | Verificación | completado | `app/page.test.ts` actualizado; 27/27 OK; `tsc --noEmit` OK |
+| 3 | Commit + push + deploy | completado | Commit en `main`, push a `origin/main` y deploy producción en Vercel |
+
+### Próximo paso inmediato
+- Confirmar URL de producción y estado READY.
+
+## Estado actual (anterior)
+- **ID / tarea:** `CREDIFLUX-ECOM-KPI-P2P-FORMATO`
+- **Actualizado:** 2026-12-16T11:50:00-04:00 - **Modelo/agente:** DeepSeek V4.1 Flash (opencode)
+- **Estado general:** `completado`
+
+### Plan tarea actual
+| # | Paso | Estado | Artefacto / resultado |
+|---|------|--------|-----------------------|
+| 1 | KPI Ganancia P2P: quitar monto en Bs y descripción "Capital recuperado/consumido" | completado | `app/page.jsx`: tarjeta Ganancia P2P muestra solo USD y debajo "Ganancias P2P" con `text-sm font-bold text-slate-400` igual que Ganancia Cambios |
+| 2 | Actualizar pruebas | completado | `app/page.test.ts`: valida "Ganancias P2P" y ausencia de "Capital recuperado/consumido"; 27/27 OK, `tsc --noEmit` OK |
+
+### Próximo paso inmediato
+- Ninguno. Pendiente commit/deploy si se solicita.
+
+## Estado actual (anterior)
+- **ID / tarea:** `CREDIFLUX-DASH-ROI-PATRIMONIO`
+- **Actualizado:** 2026-12-16T11:40:00-04:00 - **Modelo/agente:** DeepSeek V4.1 Flash (opencode)
+- **Estado general:** `completado`
+
+### Plan tarea actual
+| # | Paso | Estado | Artefacto / resultado |
+|---|------|--------|-----------------------|
+| 1 | Subtítulo KPI Rendimiento/Ganancias = "Ganancias financiamientos y Ecommerce" | completado | `app/page.jsx` |
+| 2 | ROI sobre patrimonio = capital financiamientos (`operatingCapital.available`) + capital P2P (`capitalP2PUsd`) | completado | `modules/dashboard/metrics.ts`: `patrimonioInvertidoUsd`; `app/page.jsx`: etiqueta "ROI sobre patrimonio" |
+| 3 | Verificación | completado | `modules/dashboard/metrics.test.ts` y `app/page.test.ts`: 35/35 OK; `tsc --noEmit` OK |
+
+### Próximo paso inmediato
+- Ninguno. Pendiente commit/deploy si se solicita.
+
+## Estado actual (anterior)
+- **ID / tarea:** `CREDIFLUX-ECOM-MANUAL-USD-USDT`
+- **Actualizado:** 2026-12-16T11:35:00-04:00 - **Modelo/agente:** DeepSeek V4.1 Flash (opencode)
+- **Estado general:** `completado`
+
+### Plan tarea actual
+| # | Paso | Estado | Artefacto / resultado |
+|---|------|--------|-----------------------|
+| 1 | Registro manual envía Monto USDT como `amountUsd` | completado | `app/page.jsx`: `handleManualRecordSubmit` payload agrega `amountUsd: amountUsdt` (POST y PATCH) |
+| 2 | Backend usa el Monto USD declarado también al editar (PATCH) | completado | `app/api/ecommerce-handler/route.ts`: PATCH valida `payload.amountUsd` y lo guarda como `amountUSD`; si no viene usa Bs/BCV |
+| 3 | Verificación | completado | `route.test.ts` (casos POST/PATCH manual) + `page.test.ts`: 40/40 OK; `tsc --noEmit` OK |
+
+### Próximo paso inmediato
+- Ninguno. Pendiente commit/deploy si se solicita.
+
+## Estado actual (anterior)
+- **ID / tarea:** `CREDIFLUX-ECOM-OCR-IMG-PREPROCESS`
+- **Actualizado:** 2026-12-16T11:20:00-04:00 - **Modelo/agente:** DeepSeek V4.1 Flash (opencode)
+- **Estado general:** `completado`
+
+### Plan tarea actual
+| # | Paso | Estado | Artefacto / resultado |
+|---|------|--------|-----------------------|
+| 1 | Preprocesar imagen de comprobante antes del OCR (ampliar hasta 2x, gris, normalizar, enfoque, PNG) | completado | `server/services/ocr.js`: `preprocessReceiptImage` con `sharp` + fallback a imagen original; aplicado a OCR.space y Tesseract; `package.json`/lock declaran `sharp` |
+| 2 | Reforzar transcripción exacta de dígitos en proveedores de visión | completado | `server/services/ocr.js`: instrucción en SYSTEM_PROMPT para verificar dígito a dígito y evitar confusiones 6/8, 0/9, 3/5, 1/7 |
+| 3 | Verificación | completado | `server/services/ocr.test.ts`: 45/45 OK (nuevas pruebas de preprocesado y fallback); `tsc --noEmit` OK |
+
+### Próximo paso inmediato
+- Ninguno. Pendiente commit/deploy si se solicita.
+
+## Estado actual (anterior)
+- **ID / tarea:** `CREDIFLUX-DASH-KPI-GANANCIAS-ACUMULADO`
+- **Actualizado:** 2026-12-16T11:05:00-04:00 - **Modelo/agente:** DeepSeek V4.1 Flash (opencode)
+- **Estado general:** `completado`
+
+### Plan tarea actual
+| # | Paso | Estado | Artefacto / resultado |
+|---|------|--------|-----------------------|
+| 1 | KPI Rendimiento/Ganancias = ganancias netas acumuladas de financiamientos + ganancia P2P + ganancia de cambios de e-commerce | completado | `modules/dashboard/metrics.ts`: `rendimientoUsd` acumulado (ganancias reinvertidas + `capitalP2PProfitUsd` + `capitalP2PChangesUsd`), ROI sobre el acumulado; `app/page.jsx`: subtítulo actualizado |
+| 2 | Verificación | completado | `modules/dashboard/metrics.test.ts` (nuevo caso acumulado) + `app/page.test.ts`: 35/35 OK; `tsc --noEmit` OK |
+| 3 | Desglose CAPITAL P2P bajo el monto (Patrimonio, Ganancia P2P, Ganancia Cambios) estilo CAPITAL FINANCIAMIENTOS | completado | `modules/dashboard/metrics.ts`: exporta `capitalP2PRegisteredUsd/ProfitUsd/ChangesUsd` redondeados; `app/page.jsx`: chips verticales bajo el KPI; tests actualizados; 35/35 tests y `tsc --noEmit` OK |
+
+### Próximo paso inmediato
+- Ninguno. Pendiente commit/deploy si se solicita.
+
+## Estado anterior
 - **ID / tarea:** `CREDIFLUX-ECOM-MANUAL-USDT-RATE`
 - **Actualizado:** 2026-12-15T20:25:00-04:00 - **Modelo/agente:** DeepSeek V4.1 Flash (opencode)
 - **Estado general:** `completado`

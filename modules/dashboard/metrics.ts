@@ -198,13 +198,10 @@ export function computeDashboardMetrics(input: DashboardMetricsInput) {
     return sum + (amount * percentage) / 100;
   }, 0).toFixed(2));
   const cambiosEcomBs = toBs(cambiosEcomUsd);
-  const rendimientoUsd = totalGananciasUsd + cambiosEcomUsd;
-  const rendimientoBs = totalGananciasBs + cambiosEcomBs;
 
   // --- KPIs principales ---
   const entradasPeriodoUsd = ingresoPagosFinUsd + ecomVentasUsdPeriodo;
   const flujoNetoUsd = entradasPeriodoUsd - capitalPrestamosRecuperadoUsd - totalEgresosUsd;
-  const roiGlobal = netCapital > 0 ? (rendimientoUsd / netCapital) * 100 : 0;
   const activeLoansKpi = loans.filter(
     (l: any) => l && !l.archived && l.status !== 'completado' && l.status !== 'archivado',
   );
@@ -235,16 +232,19 @@ export function computeDashboardMetrics(input: DashboardMetricsInput) {
   // CAPITAL P2P del dashboard: capital registrado + ganancia P2P acumulada
   // (compras − ventas) + ganancia acumulada de cambios. Mismo criterio que el
   // KPI de E-commerce y sin filtro de período.
-  const capitalP2PRegisteredUsd = ecommerceTransactions
-    .filter((t: any) => t?.metadata?.channel === 'capital_p2p')
-    .reduce((sum: number, t: any) => sum + Math.max(0, Number(t.amountUSD) || Number(t.amount) || 0), 0);
-  const capitalP2PProfitUsd = ecomOperationalTxs.reduce((sum: number, t: any) => {
+  const capitalP2PRegisteredUsd = Number(
+    ecommerceTransactions
+      .filter((t: any) => t?.metadata?.channel === 'capital_p2p')
+      .reduce((sum: number, t: any) => sum + Math.max(0, Number(t.amountUSD) || Number(t.amount) || 0), 0)
+      .toFixed(2),
+  );
+  const capitalP2PProfitUsd = Number(ecomOperationalTxs.reduce((sum: number, t: any) => {
     const usd = Number(t.amountUSD) || Number(t.amount) || 0;
     if (t?.type === 'compra') return sum + usd;
     if (t?.type === 'venta') return sum - usd;
     return sum;
-  }, 0);
-  const capitalP2PChangesUsd = ecommerceTransactions
+  }, 0).toFixed(2));
+  const capitalP2PChangesUsd = Number(ecommerceTransactions
     .filter((t: any) => isChangeEcom(t))
     .reduce((sum: number, t: any) => {
       const stored = Number(t?.metadata?.profitUsd);
@@ -252,7 +252,7 @@ export function computeDashboardMetrics(input: DashboardMetricsInput) {
       const amount = Number(t.amountUSD) || 0;
       const percentage = Number(t?.metadata?.percentage) || 0;
       return sum + (amount * percentage) / 100;
-    }, 0);
+    }, 0).toFixed(2));
   const capitalP2PUsd = Number(
     (capitalP2PRegisteredUsd + capitalP2PProfitUsd + capitalP2PChangesUsd).toFixed(2),
   );
@@ -276,6 +276,14 @@ export function computeDashboardMetrics(input: DashboardMetricsInput) {
   });
   const gananciasReinvertidasUsd = Number(gananciaFinAcumuladaUsd.toFixed(2));
 
+  // Rendimiento / Ganancias del dashboard: ganancias netas acumuladas de
+  // financiamientos + ganancia P2P + ganancia de cambios de e-commerce.
+  // Histórico completo, sin filtro de período.
+  const rendimientoUsd = Number(
+    (gananciasReinvertidasUsd + capitalP2PProfitUsd + capitalP2PChangesUsd).toFixed(2),
+  );
+  const rendimientoBs = toBs(rendimientoUsd);
+
   const operatingCapital = computeOperatingCapital({
     netCapital,
     disbursedLoans: desembolsosPrestamosUsd,
@@ -283,6 +291,12 @@ export function computeDashboardMetrics(input: DashboardMetricsInput) {
     inventoryCost: inventarioUsd,
     accumulatedProfit: gananciasReinvertidasUsd,
   });
+
+  // ROI sobre el patrimonio invertido: capital de financiamientos + capital P2P.
+  const patrimonioInvertidoUsd = operatingCapital.available + capitalP2PUsd;
+  const roiGlobal = patrimonioInvertidoUsd > 0
+    ? (rendimientoUsd / patrimonioInvertidoUsd) * 100
+    : 0;
 
   const recentCapitalMovements = capitalMovements.slice(0, 6);
   const monthNameFor = (dateLike: any) => {
@@ -342,6 +356,9 @@ export function computeDashboardMetrics(input: DashboardMetricsInput) {
     ventasEcomAcumuladasUsd,
     gananciaEcomAcumuladaUsd,
     capitalP2PUsd,
+    capitalP2PRegisteredUsd,
+    capitalP2PProfitUsd,
+    capitalP2PChangesUsd,
     operatingCapital,
     recentCapitalMovements,
     monthNameFor,

@@ -1019,6 +1019,41 @@ export const DEFAULT_OCR_MODELS = {
   tesseract: 'spa+eng'
 };
 
+/**
+ * Mejora el contraste y el tamaño de comprobantes antes de pasarlos por motores
+ * OCR. En capturas de baja resolución los dígitos 8 y 6 (u 0/9) se confunden
+ * porque los trazos se cierran o se pierden; ampliar hasta 2x y normalizar en
+ * escala de grises con enfoque suave reduce esas lecturas erróneas.
+ * Si el procesamiento falla, se conserva la imagen original sin romper el OCR.
+ */
+export async function preprocessReceiptImage(imageBuffer, mimeType = 'image/jpeg') {
+  try {
+    if (!imageBuffer || typeof imageBuffer.length !== 'number' || imageBuffer.length === 0) {
+      return { buffer: imageBuffer, mimeType };
+    }
+    const sharpModule = await import('sharp');
+    const sharp = sharpModule.default || sharpModule;
+    const metadata = await sharp(imageBuffer, { failOn: 'none' }).metadata();
+    const sourceWidth = Number(metadata.width) || 0;
+    let targetWidth = sourceWidth > 0 && sourceWidth < 1600 ? sourceWidth * 2 : sourceWidth;
+    if (!targetWidth || targetWidth < 1) targetWidth = 1600;
+    targetWidth = Math.min(2400, Math.round(targetWidth));
+
+    const buffer = await sharp(imageBuffer, { failOn: 'none' })
+      .rotate()
+      .resize({ width: targetWidth, withoutEnlargement: false, fit: 'inside' })
+      .grayscale()
+      .normalize()
+      .sharpen()
+      .png()
+      .toBuffer();
+    if (!buffer || buffer.length === 0) return { buffer: imageBuffer, mimeType };
+    return { buffer, mimeType: 'image/png' };
+  } catch {
+    return { buffer: imageBuffer, mimeType };
+  }
+}
+
 export const DEFAULT_OCR_THRESHOLDS = {
   ocrConfidenceMin: 0.8,
   minAmount: 0.01,
@@ -1079,6 +1114,7 @@ REGLAS ESTRICTAS DE EXTRACCIÓN FINANCIERA VENEZOLANA:
      * NO confundas el monto con Cédulas o RIF (ej: V-18.452.910).
      * NO tomes el monto de Comisión bancaria o IGTF (ej: Bs. 4,50 o 0,3%). Toma el Monto de la Operación.
    - En Venezuela el punto (.) separa miles y la coma (,) separa decimales (ej: "Bs. 1.850,50" -> 1850.50). Devuelve un número puro con máximo 2 decimales.
+   - VERIFICA EL MONTO DÍGITO POR DÍGITO antes de responder, uno a uno en el orden impreso. Transcribe exactamente lo que ves: NO redondees, NO completes cifras y NO sustituyas dígitos. Presta especial atención a las confusiones típicas 6/8, 0/9, 3/5 y 1/7; en un monto como "Bs. 708.000,00" cada dígito debe coincidir con la imagen.
 
 2. BANCO EMISOR (bancoOrigen):
    - El banco que emite o transfiere el dinero. Identifícalo por el logotipo, membrete o color del comprobante.
@@ -1260,11 +1296,13 @@ Responde ÚNICAMENTE en JSON válido con este formato:
       return { success: false, provider: 'OCR.space (API)', error: OCR_ADMIN_KEY_MESSAGE, data: emptyOcrData() };
     }
     try {
+      const preprocessed = await preprocessReceiptImage(imageBuffer, mimeType);
+      const ocrBase64 = preprocessed.buffer.toString('base64');
       const ocrSpaceEndpoint = endpoint || DEFAULT_OCR_ENDPOINTS.ocrspace;
       const engineMode = model ? (String(model).includes('1') ? '1' : '2') : '2';
       const formData = new URLSearchParams();
       formData.append('apikey', spaceKey);
-      formData.append('base64Image', `data:${mimeType};base64,${base64Data}`);
+      formData.append('base64Image', `data:${preprocessed.mimeType};base64,${ocrBase64}`);
       formData.append('language', 'spa');
       formData.append('isOverlayRequired', 'false');
       formData.append('detectOrientation', 'true');
@@ -1311,7 +1349,8 @@ Responde ÚNICAMENTE en JSON válido con este formato:
   if (provider === 'tesseract') {
     try {
       const langs = model || 'spa+eng';
-      const rec = await runTesseractRecognition(imageBuffer, langs, { logger: () => { } });
+      const preprocessed = await preprocessReceiptImage(imageBuffer, mimeType);
+      const rec = await runTesseractRecognition(preprocessed.buffer, langs, { logger: () => { } });
       const rawText = String(rec.rawText || '');
       if (!rawText.trim()) {
         return { success: false, provider: 'Tesseract.js (Motor Local)', error: 'No se detectó texto en la imagen con el motor local. Sube una foto más nítida y bien iluminada.', data: emptyOcrData() };

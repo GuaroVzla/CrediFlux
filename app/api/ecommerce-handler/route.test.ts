@@ -265,6 +265,30 @@ describe('M-003: POST /api/ecommerce-handler — validación antes de OCR y pers
     expect(parseReceiptWithAI).not.toHaveBeenCalled()
   })
 
+  it('persiste un registro manual con el Monto USDT como Monto USD', async () => {
+    const response = await POST(requestWith({
+      manual: 'true',
+      type: 'venta',
+      amountBs: '708000',
+      amountUsd: '650',
+      bcvRate: '40',
+      bankOrigin: 'Banesco',
+      reference: 'REF-USDT-1',
+      date: '2026-06-15',
+      operationRate: '1089.2308',
+    }))
+
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.transaction).toMatchObject({
+      amountBs: 708000,
+      amountUSD: 650,
+      bcvRate: 40,
+      metadata: { operationRate: 1089.2308, quantityUsd: 650 },
+    })
+    expect(scope.saveCount).toBe(1)
+  })
+
   it('persiste la tasa real y la comisión para el cálculo WAC', async () => {
     const response = await POST(requestWith({
       manual: 'true',
@@ -644,6 +668,44 @@ describe('M-003: PATCH /api/ecommerce-handler — corregir tasa P2P en registros
     expect(body.transaction.metadata.quantityUsd).toBeCloseTo(78.5714, 3)
     // No debe convertir el registro OCR en manual.
     expect(body.transaction.manual).toBeUndefined()
+    expect(scope.saveCount).toBe(1)
+  })
+
+  it('al editar un registro manual conserva como Monto USD el Monto USDT enviado', async () => {
+    scope.ecommerce = [{
+      id: 'ecom_manual_1',
+      userId: 'usr_1',
+      type: 'venta',
+      date: '2026-12-03',
+      bankOrigin: 'Banesco',
+      reference: 'REF-M1',
+      amountBs: 708000,
+      amountUSD: 17700,
+      bcvRate: 40,
+      ocrProvider: 'Manual',
+      manual: true,
+      metadata: { operationRate: 1089.2308, quantityUsd: 650 },
+    }]
+
+    const response = await PATCH(patchWith({
+      id: 'ecom_manual_1',
+      type: 'venta',
+      bankOrigin: 'Banesco',
+      reference: 'REF-M1',
+      amountBs: 708000,
+      amountUsd: 650,
+      bcvRate: 40,
+      operationRate: 1089.2308,
+      date: '2026-12-03',
+    }))
+
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.transaction).toMatchObject({
+      amountBs: 708000,
+      amountUSD: 650,
+      metadata: { quantityUsd: 650 },
+    })
     expect(scope.saveCount).toBe(1)
   })
 

@@ -15,6 +15,7 @@ import {
   matchBankByVisualSignature,
   matchBankWithPatterns,
   parseVenezuelanNumber,
+  preprocessReceiptImage,
   reconcileBankWithReceiptDirection,
   structurePlainOcrText,
 } from '@/server/services/ocr.js'
@@ -517,6 +518,24 @@ describe('M-004: ocrEngine.js — funciones puras y configuración', () => {
       expect(INTERNAL_OCR_CONFIG.tesseract.internalLicense).toBe(true)
       expect(getInternalOcrConfig('tesseract')).toBe(INTERNAL_OCR_CONFIG.tesseract)
       expect(getInternalOcrConfig('inexistente')).toBeNull()
+    })
+  })
+
+  describe('preprocessReceiptImage', () => {
+    it('amplía comprobantes pequeños a PNG en escala de grises para evitar confundir dígitos', async () => {
+      const source = createTestReceiptPngBuffer() // 320x120
+      const result = await preprocessReceiptImage(source, 'image/png')
+      expect(result.mimeType).toBe('image/png')
+      expect(result.buffer.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+      expect(result.buffer.readUInt32BE(16)).toBe(640)
+      expect(result.buffer.readUInt32BE(20)).toBe(240)
+    })
+
+    it('conserva la imagen original si el procesamiento falla', async () => {
+      const invalid = Buffer.from('no-es-una-imagen')
+      const result = await preprocessReceiptImage(invalid, 'image/jpeg')
+      expect(result.buffer).toBe(invalid)
+      expect(result.mimeType).toBe('image/jpeg')
     })
   })
 

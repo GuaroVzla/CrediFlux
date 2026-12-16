@@ -2088,6 +2088,8 @@ export default function CrediFluxApp() {
       bankOrigin: manualRecord.bankOrigin.trim(),
       reference: manualRecord.reference.trim(),
       amountBs,
+      // El Monto USD del registro manual es el Monto USDT capturado por el operador.
+      amountUsd: amountUsdt,
       bcvRate,
       operationRate,
       feeBs: manualRecord.feeBs,
@@ -3047,6 +3049,7 @@ export default function CrediFluxApp() {
             desembolsosPrestamosUsd, recuperacionesCapitalUsd, inventarioUsd,
             comprasEcomAcumuladasUsd, ventasEcomAcumuladasUsd, gananciaEcomAcumuladaUsd,
             capitalP2PUsd,
+            capitalP2PRegisteredUsd, capitalP2PProfitUsd, capitalP2PChangesUsd,
             operatingCapital, recentCapitalMovements, monthNameFor,
           } = dashboardMetrics;
 
@@ -3217,6 +3220,11 @@ export default function CrediFluxApp() {
                     <Wallet className="w-5 h-5" />
                   </span>
                 </div>
+                <div className="mt-3 flex flex-col items-start gap-1.5">
+                  <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-indigo-500/10 text-indigo-300 border border-indigo-500/20">Patrimonio {fmtUsd(capitalP2PRegisteredUsd)}</span>
+                  <span className={`px-2 py-0.5 rounded-full text-xs font-semibold border ${capitalP2PProfitUsd >= 0 ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-rose-500/10 text-rose-300 border-rose-500/20'}`}>Ganancia P2P {fmtUsd(capitalP2PProfitUsd)}</span>
+                  <span className={`px-2 py-0.5 rounded-full text-xs font-semibold border ${capitalP2PChangesUsd >= 0 ? 'bg-sky-500/10 text-sky-400 border-sky-500/20' : 'bg-rose-500/10 text-rose-300 border-rose-500/20'}`}>Ganancia Cambios {fmtUsd(capitalP2PChangesUsd)}</span>
+                </div>
               </div>
 
               {/* Rendimiento / Ganancias */}
@@ -3225,12 +3233,12 @@ export default function CrediFluxApp() {
                   <div className="min-w-0">
                     <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Rendimiento / Ganancias</p>
                     <h3 className={`mt-1 text-2xl font-extrabold tabular-nums truncate ${rendimientoUsd >= 0 ? 'text-teal-400' : 'text-rose-400'}`}>{fmtUsd(rendimientoUsd)}</h3>
-                    <p className="mt-1 text-xs text-slate-400">Ganancias netas + cambios del período</p>
+                    <p className="mt-1 text-xs text-slate-400">Ganancias financiamientos y Ecommerce</p>
                   </div>
                   <span className="p-2.5 rounded-xl bg-teal-500/10 text-teal-400 shrink-0"><TrendingUp className="w-5 h-5" /></span>
                 </div>
                 <div className="mt-3 flex items-center justify-between text-xs text-slate-400">
-                  <span>ROI sobre capital</span>
+                  <span>ROI sobre patrimonio</span>
                   <span className={`font-bold tabular-nums ${roiGlobal >= 0 ? 'text-teal-300' : 'text-rose-300'}`}>{roiGlobal.toFixed(2)} %</span>
                 </div>
               </div>
@@ -5569,12 +5577,6 @@ export default function CrediFluxApp() {
           const calcVentasBs = calcEcomTransactions
             .filter(t => t.type === 'venta')
             .reduce((sum, t) => sum + (Number(t.amountBs) || 0), 0);
-          const calcComprasUSD = calcEcomTransactions
-            .filter(t => t.type === 'compra')
-            .reduce((sum, t) => sum + (Number(t.amountUSD) || Number(t.amount) || 0), 0);
-          const calcVentasUSD = calcEcomTransactions
-            .filter(t => t.type === 'venta')
-            .reduce((sum, t) => sum + (Number(t.amountUSD) || Number(t.amount) || 0), 0);
 
           // Tasa BCV por día: se usa la guardada en cada transacción (snapshot
           // del momento del registro) y, si falta, la tasa BCV histórica de ese
@@ -5598,27 +5600,32 @@ export default function CrediFluxApp() {
             return Number(dolarRates?.oficial) || 0;
           };
 
-          // Equivalente USD de los KPIs "Compras en Bs" y "Ventas en Bs".
-          // Se convierte CADA fila con la tasa BCV de su propia fecha
-          // (monto_bs / tasa_bcv_fecha_registro) y luego se suman los
-          // resultados. Nunca se divide el total acumulado en Bs entre una
-          // tasa actual o promedio.
+          // Equivalente USD derivado del monto en Bs con la tasa BCV de la
+          // propia fecha (monto_bs / tasa_bcv_fecha_registro).
           const bsToUsdAtTransactionDate = (tx) => {
             const amountBs = Number(tx.amountBs) || 0;
             const rate = resolveTxBcvRate(tx);
             if (!(amountBs > 0) || !(rate > 0)) return 0;
             return amountBs / rate;
           };
-          const calcComprasBsUSD = Number(calcEcomTransactions
+          // Monto en USD de cada operación. Se usa el Monto USD guardado en la
+          // fila (registro manual = Monto USDT; OCR = Bs / tasa BCV de su fecha).
+          // Solo si la fila no lo trae se deriva con la tasa BCV de su día.
+          const txUsdAmount = (tx) => {
+            const stored = Number(tx.amountUSD);
+            if (Number.isFinite(stored) && stored > 0) return stored;
+            return bsToUsdAtTransactionDate(tx);
+          };
+          const calcComprasUSD = Number(calcEcomTransactions
             .filter(t => t.type === 'compra')
-            .reduce((sum, t) => sum + bsToUsdAtTransactionDate(t), 0)
+            .reduce((sum, t) => sum + txUsdAmount(t), 0)
             .toFixed(2));
-          const calcVentasBsUSD = Number(calcEcomTransactions
+          const calcVentasUSD = Number(calcEcomTransactions
             .filter(t => t.type === 'venta')
-            .reduce((sum, t) => sum + bsToUsdAtTransactionDate(t), 0)
+            .reduce((sum, t) => sum + txUsdAmount(t), 0)
             .toFixed(2));
 
-          // GANANCIA P2P: variación del capital P2P (compras − ventas). Si se
+          // Ganancia P2P: variación del capital P2P (compras − ventas). Si se
           // vende más USDT del que se compra, el capital baja y la ganancia es
           // negativa, aunque el flujo de ventas sea mayor. Solo operaciones
           // P2P (excluye físicas, cambios y capital registrado).
@@ -5803,7 +5810,7 @@ export default function CrediFluxApp() {
                         {calcComprasBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-sm font-semibold text-rose-400">Bs</span>
                       </div>
                       <div className="text-sm font-bold text-slate-400">
-                        ${calcComprasBsUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} <span className="text-xs font-normal text-slate-400">USD</span>
+                        ${calcComprasUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-xs font-normal text-slate-400">USD</span>
                       </div>
                     </div>
                   </div>
@@ -5819,7 +5826,7 @@ export default function CrediFluxApp() {
                         {calcVentasBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-sm font-semibold text-emerald-400">Bs</span>
                       </div>
                       <div className="text-sm font-bold text-slate-400">
-                        ${calcVentasBsUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} <span className="text-xs font-normal text-slate-400">USD</span>
+                        ${calcVentasUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-xs font-normal text-slate-400">USD</span>
                       </div>
                     </div>
                   </div>
@@ -5834,11 +5841,8 @@ export default function CrediFluxApp() {
                       <div className={`text-2xl font-extrabold ${calcGananciasUSD >= 0 ? 'text-teal-300' : 'text-rose-400'}`}>
                         {calcGananciasUSD >= 0 ? '+' : ''}${calcGananciasUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-sm font-semibold">USD</span>
                       </div>
-                      <div className={`text-sm font-bold ${calcGananciasBs >= 0 ? 'text-emerald-400' : 'text-rose-300'}`}>
-                        {calcGananciasBs >= 0 ? '+' : ''}{calcGananciasBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-xs font-normal text-slate-400">Bs</span>
-                      </div>
-                      <div className={`text-sm font-bold ${calcGananciasUSD >= 0 ? 'text-emerald-400' : 'text-rose-300'}`}>
-                        {calcGananciasUSD >= 0 ? 'Capital recuperado' : 'Capital consumido'} <span className="text-xs font-normal text-slate-400">(compras − ventas)</span>
+                      <div className="text-sm font-bold text-slate-400">
+                        Ganancias P2P
                       </div>
                     </div>
                   </div>

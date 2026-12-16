@@ -698,7 +698,15 @@ export async function PATCH(request: Request) {
         code: 'MISSING_BCV_RATE'
       }, { status: 400 });
     }
-    const amountUSD = Number((amountBs / bcvRate).toFixed(2));
+    // Monto USD declarado (en registro manual corresponde al campo Monto USDT).
+    const declaredUsdRaw = payload.amountUsd == null ? '' : String(payload.amountUsd).trim();
+    const declaredUsd = declaredUsdRaw === '' ? 0 : Number(declaredUsdRaw);
+    if (!Number.isFinite(declaredUsd) || declaredUsd < 0) {
+      return NextResponse.json({ success: false, error: 'El Monto USD debe ser un número mayor o igual a cero.', code: 'INVALID_AMOUNT_USD' }, { status: 400 });
+    }
+    const amountUSD = declaredUsd > 0
+      ? Number(declaredUsd.toFixed(2))
+      : Number((amountBs / bcvRate).toFixed(2));
 
     const existingMeta = existing.metadata && typeof existing.metadata === 'object' ? existing.metadata : {};
     const operationRateRaw = payload.operationRate == null || String(payload.operationRate).trim() === ''
@@ -725,7 +733,9 @@ export async function PATCH(request: Request) {
       ? Number(operationRateRaw.toFixed(4))
       : (p2pSnapshotRate > 0 ? p2pSnapshotRate : 0);
     const feeBs = feeBsRaw > 0 ? Number(feeBsRaw.toFixed(2)) : 0;
-    const quantityUsd = operationRate > 0 ? Number((amountBs / operationRate).toFixed(6)) : amountUSD;
+    const quantityUsd = declaredUsd > 0
+      ? Number(declaredUsd.toFixed(6))
+      : (operationRate > 0 ? Number((amountBs / operationRate).toFixed(6)) : amountUSD);
 
     Object.assign(existing, {
       type,

@@ -57,7 +57,41 @@ describe('computeDashboardMetrics', () => {
     expect(m.totalGananciasUsd).toBe(320)
     expect(m.flujoNetoUsd).toBe(230)
     expect(m.capitalP2PUsd).toBe(-400)
-    expect(m.roiGlobal).toBeCloseTo(3.2)
+    // Acumulado: financiamientos 320 + P2P (compras − ventas) -400 + cambios 0.
+    expect(m.rendimientoUsd).toBe(-80)
+    // ROI sobre patrimonio: capital financiamientos (6730) + capital P2P (-400) = 6330.
+    expect(m.roiGlobal).toBeCloseTo(-1.2638, 3)
+  })
+
+  it('suma rendimiento acumulado de financiamientos + P2P + cambios sin filtro de período', () => {
+    const m = computeDashboardMetrics(baseInput({
+      dashPeriodMode: 'month',
+      dashMonth: '2026-11',
+      payments: [
+        { id: 'p1', loanId: 'l1', amount: 120, date: '2026-12-10', metadata: { cashPaymentType: 'interest_only' } },
+        { id: 'p3', loanId: 'l2', amount: 200, date: '2026-11-21', metadata: { cashPaymentType: 'interest_only' } },
+      ],
+      ecommerceTransactions: [
+        { type: 'compra', amountUSD: 100, date: '2026-12-02' },
+        { type: 'venta', amountUSD: 300, date: '2026-12-03' },
+        { type: 'compra', amountUSD: 50, date: '2026-11-05', metadata: { channel: 'change', profitUsd: 7.5 } },
+      ],
+    }))
+
+    // Financiamientos 320 + P2P (100 − 300) -200 + cambios 7.5.
+    expect(m.rendimientoUsd).toBe(127.5)
+    expect(m.rendimientoBs).toBe(1275)
+    // Patrimonio = capital financiamientos (6630) + capital P2P (-192.5) = 6437.5.
+    expect(m.roiGlobal).toBeCloseTo(1.9806, 3)
+    // El total del período no cambia.
+    expect(m.totalGananciasUsd).toBe(200)
+    expect(m.cambiosEcomUsd).toBe(7.5)
+
+    // Desglose del KPI CAPITAL P2P: patrimonio + ganancia P2P + cambios.
+    expect(m.capitalP2PRegisteredUsd).toBe(0)
+    expect(m.capitalP2PProfitUsd).toBe(-200)
+    expect(m.capitalP2PChangesUsd).toBe(7.5)
+    expect(m.capitalP2PUsd).toBe(-192.5)
   })
 
   it('acota por rango de fechas y etiqueta el período', () => {
