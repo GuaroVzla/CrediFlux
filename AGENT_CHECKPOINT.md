@@ -12,10 +12,10 @@
 |---|------|--------|-----------------------|
 | 1 | Total Compras/Ventas usan el Monto USD real de cada fila (manual = Monto USDT; OCR = Bs/BCV de su fecha), con fallback BCV por fila | completado | `app/page.jsx`: `txUsdAmount` + `calcComprasUSD`/`calcVentasUSD`; tarjetas muestran esos valores en USD; Bs se mantiene como suma de `amountBs` |
 | 2 | Verificación | completado | `app/page.test.ts` actualizado; 27/27 OK; `tsc --noEmit` OK |
-| 3 | Commit + push + deploy | completado | Commit en `main`, push a `origin/main` y deploy producción en Vercel |
+| 3 | Commit + push + deploy | completado | Commit `2ae74` en `main` pusheado a `origin/main`; Vercel producción READY `dpl_CWHTyEhTRkuRfXJGRQLwwpJt1e9P` → https://crediflux-app.vercel.app (`/api/health` HTTP 200) |
 
 ### Próximo paso inmediato
-- Confirmar URL de producción y estado READY.
+- Ninguno. Tarea desplegada en producción.
 
 ## Estado actual (anterior)
 - **ID / tarea:** `CREDIFLUX-ECOM-KPI-P2P-FORMATO`
