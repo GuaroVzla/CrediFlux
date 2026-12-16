@@ -4224,7 +4224,7 @@ export default function CrediFluxApp() {
             })()}
 
             {/* KPIs superiores de la cartera consolidada */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3">
               <div className={`rounded-2xl border p-4 ${themeDark ? 'bg-slate-900/60 border-slate-800' : 'bg-white border-slate-200'}`}>
                 <div className="flex items-center justify-between">
                   <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Total pagado (financiamientos)</p>
@@ -4250,6 +4250,19 @@ export default function CrediFluxApp() {
                   ${(statsNetProfit || 0).toFixed(2)}
                 </p>
                 <p className="mt-1 text-xs text-slate-400">Ganancia realizada por los pagos del período</p>
+              </div>
+
+              <div className={`rounded-2xl border p-4 ${themeDark ? 'bg-slate-900/60 border-slate-800' : 'bg-white border-slate-200'}`}>
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Ganancias pendientes</p>
+                  <span className="p-1.5 rounded-lg bg-violet-500/10 text-violet-400">
+                    <Clock className="w-4 h-4" />
+                  </span>
+                </div>
+                <p className="mt-2 text-xl font-bold leading-none tabular-nums text-violet-400">
+                  ${(pendingProfit || 0).toFixed(2)}
+                </p>
+                <p className="mt-1 text-xs text-slate-400">Ganancia proyectada aún no cobrada de la cartera activa</p>
               </div>
 
               <div className={`rounded-2xl border p-4 ${themeDark ? 'bg-slate-900/60 border-slate-800' : 'bg-white border-slate-200'}`}>

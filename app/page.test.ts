@@ -333,4 +333,10 @@ describe('M-009: page.jsx — invariantes de paginación y sesión', () => {
     expect(source).toContain("themeDark ? 'text-rose-300/80' : 'text-rose-900 font-bold'")
     expect(source).toContain("themeDark ? 'text-rose-400' : 'text-rose-700'")
   })
+
+  it('muestra el KPI de Ganancias Pendientes en Financiamientos y Deudas', () => {
+    expect(source).toContain('const pendingProfit = activePortfolioLoans.reduce')
+    expect(source).toContain('Ganancias pendientes')
+    expect(source).toContain('${(pendingProfit || 0).toFixed(2)}')
+  })
 })

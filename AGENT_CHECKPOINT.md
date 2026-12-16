@@ -33,7 +33,8 @@
 | 21 | CAPITAL FINANCIAMIENTOS acumula ganancias reinvertidas | completado | `modules/capital/operating-capital.ts`: `accumulatedProfit` suma al disponible; `modules/dashboard/metrics.ts`: intereses acumulados; subtitulo actualizado; tests 41/41 OK y suite 444/446 (2 fallos preexistentes en `app/pago`); pendiente commit/deploy |
 | 22 | CAPITAL FINANCIAMIENTOS excluye e-commerce | completado | Solo intereses de financiamientos como ganancia reinvertida; eliminado chip/detalle E-commerce y `ecommerceNetProfit` de `operating-capital`; tests actualizados (metrics available 6730); tsc OK y 41/41 tests OK |
 | 23 | Quitar descripcion bajo el monto del KPI | completado | `app/page.jsx`: eliminado "Patrimonio + ganancias reinvertidas - prestamos - inventario"; tsc OK y 26/26 tests OK |
-| 24 | Sustituir KPI Flujo del periodo por CAPITAL P2P | completado | `modules/dashboard/metrics.ts`: nuevo `capitalP2PUsd` (capital_p2p registrado + compras-ventas acumulado + cambios); `app/page.jsx`: tarjeta indigo con icono Wallet y sin descripcion, `flujoNetoUsd` fuera del destructuring; tsc OK y 33/33 tests OK; pendiente commit/deploy |
+| 24 | Sustituir KPI Flujo del periodo por CAPITAL P2P | completado | `modules/dashboard/metrics.ts`: nuevo `capitalP2PUsd` (capital_p2p registrado + compras-ventas acumulado + cambios); `app/page.jsx`: tarjeta indigo con icono Wallet y sin descripcion, `flujoNetoUsd` fuera del destructuring; tsc OK y 33/33 tests OK; commit `f4709` y deploy produccion OK |
+| 25 | KPI Ganancias Pendientes en Financiamientos y Deudas | completado | `app/page.jsx`: 5.ª tarjeta usa `pendingProfit` (ganancia proyectada proporcional al saldo pendiente de la cartera activa), grid `xl:grid-cols-5`; test nuevo en `app/page.test.ts`; tsc OK y 27/27 tests OK; pendiente commit/deploy |
 
 ### Proximo paso inmediato
 - Ninguno. Local, GitHub y Vercel sincronizados.
