@@ -110,7 +110,7 @@ const createEmptyManualRecord = () => ({
   bankOrigin: '',
   reference: '',
   amountBs: '',
-  operationRate: '',
+  amountUsdt: '',
   feeBs: '',
   date: todayLocalIso()
 });
@@ -484,7 +484,8 @@ export default function CrediFluxApp() {
     ocrExtracted: null,
     operationRate: '',
     feeBs: '',
-    amountUsd: ''
+    amountUsd: '',
+    isPagoMovil: false
   });
 
   // Registro manual de transacciones (creación y edición, sin comprobante OCR)
@@ -492,6 +493,8 @@ export default function CrediFluxApp() {
 
   // Origen del último comprobante analizado por el OCR (banco | binance | desconocido).
   const ocrDetectedSource = String(ocrForm.ocrExtracted?.origenComprobante || 'desconocido').toLowerCase();
+  // Monto USD pendiente: sólo se exige mientras haya un comprobante por registrar.
+  const ocrAmountUsdMissing = Boolean(ocrForm.file) && ocrDetectedSource === 'banco' && !(Number(ocrForm.amountUsd) > 0);
 
   // Transactions table filters & sort
   const [txSearch, setTxSearch] = useState('');
@@ -1949,6 +1952,9 @@ export default function CrediFluxApp() {
       if (String(ocrForm.amountUsd).trim() !== '') {
         formData.append('amountUsd', String(ocrForm.amountUsd).trim());
       }
+      if (ocrForm.isPagoMovil) {
+        formData.append('isPagoMovil', 'true');
+      }
       if (ocrForm.file) {
         formData.append('receiptFile', ocrForm.file);
         const visualSignature = await computeVisualSignature(ocrForm.file);
@@ -1997,10 +2003,13 @@ export default function CrediFluxApp() {
           file: null,
           filePreview: null,
           processing: false,
-          ocrExtracted: data.ocr?.data || null,
+          // Se limpia lo extraído: el comprobante ya quedó registrado y no debe
+          // dejar el Monto USD marcado como obligatorio para el próximo escaneo.
+          ocrExtracted: null,
           operationRate: '',
           feeBs: '',
-          amountUsd: ''
+          amountUsd: '',
+          isPagoMovil: false
         });
         if (fileInputRef.current) fileInputRef.current.value = '';
         fetchAllData();
@@ -2058,6 +2067,14 @@ export default function CrediFluxApp() {
       return;
     }
 
+    const amountUsdt = Number(manualRecord.amountUsdt);
+    if (!Number.isFinite(amountUsdt) || amountUsdt <= 0) {
+      notify('Ingresa un monto en USDT válido mayor a cero.', 'error');
+      return;
+    }
+    // La Tasa P2P de la operación se deriva del monto en Bs y el monto USDT.
+    const operationRate = Number((amountBs / amountUsdt).toFixed(4));
+
     const isEdit = manualRecord.mode === 'edit';
     if (isEdit && !manualRecord.date) {
       notify('Selecciona la fecha del registro.', 'error');
@@ -2072,7 +2089,7 @@ export default function CrediFluxApp() {
       reference: manualRecord.reference.trim(),
       amountBs,
       bcvRate,
-      operationRate: manualRecord.operationRate,
+      operationRate,
       feeBs: manualRecord.feeBs,
       date: isEdit ? manualRecord.date : todayLocalIso()
     };
@@ -2734,11 +2751,11 @@ export default function CrediFluxApp() {
     : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400';
   const settingsInputCls = `w-full h-10 px-3 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 ${settingsFieldTheme}`;
 
-  // Vista previa del cálculo automático del registro manual (mismo divisor BCV del OCR).
-  const manualBcvRate = Number(dolarRates?.oficial) || 0;
+  // Vista previa del registro manual: fecha y tasa P2P (Monto Bs / Monto USDT).
   const manualAmountBsNumber = Number(manualRecord.amountBs);
-  const manualUsdPreview = manualBcvRate > 0 && Number.isFinite(manualAmountBsNumber) && manualAmountBsNumber > 0
-    ? (manualAmountBsNumber / manualBcvRate).toFixed(2)
+  const manualAmountUsdtNumber = Number(manualRecord.amountUsdt);
+  const manualP2pRate = manualAmountUsdtNumber > 0 && Number.isFinite(manualAmountBsNumber) && manualAmountBsNumber > 0
+    ? manualAmountBsNumber / manualAmountUsdtNumber
     : null;
   const settingsTextareaCls = `w-full px-3 py-2 rounded-xl border text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 resize-none ${settingsFieldTheme}`;
   const settingsPrimaryBtnCls = 'h-10 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-sm transition-colors shadow-sm inline-flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed';
@@ -5630,15 +5647,30 @@ export default function CrediFluxApp() {
           // y la ganancia por cambios, ambas en USD.
           const calcGananciaP2PCambiosUSD = calcGananciasUSD + calcCambiosUSD;
 
-          // CAPITAL P2P = capital registrado (histórico) + KPI amarillo
-          // "Ganancia P2P + Cambios" del período seleccionado en Resumen
-          // Financiero. El capital registrado no depende del período; el KPI
-          // sí cambia con Día/Semana/Mes/Año.
-          const capitalP2pTxs = (ecommerceData.transactions || []).filter(tx => isCapitalP2pTx(tx));
-          const calcCapitalP2PRegisteredUSD = Number(capitalP2pTxs
+          // CAPITAL P2P = capital registrado (histórico) + ganancia acumulada
+          // histórica de "Ganancia P2P + Cambios". No depende del filtro de
+          // período (Día/Semana/Mes/Año): el KPI debe verse igual en todos.
+          const allEcommerceTxs = ecommerceData.transactions || [];
+          const capitalizeTx = (tx) => {
+            const usd = Number(tx.amountUSD) || Number(tx.amount) || 0;
+            if (tx.type === 'compra') return usd;
+            if (tx.type === 'venta') return -usd;
+            return 0;
+          };
+          const allP2pTxs = allEcommerceTxs
+            .filter(tx => !isPhysicalTx(tx) && !isChangeTx(tx) && !isCapitalP2pTx(tx));
+          const calcCapitalP2PRegisteredUSD = Number(allEcommerceTxs
+            .filter(tx => isCapitalP2pTx(tx))
             .reduce((sum, t) => sum + (Number(t.amountUSD) || Number(t.amount) || 0), 0)
             .toFixed(2));
-          const calcCapitalP2PUSD = Number((calcCapitalP2PRegisteredUSD + calcGananciaP2PCambiosUSD).toFixed(2));
+          const allGananciasP2PUSD = Number(allP2pTxs
+            .reduce((sum, tx) => sum + capitalizeTx(tx), 0)
+            .toFixed(2));
+          const allCambiosUSD = Number(allEcommerceTxs
+            .filter(isChangeTx)
+            .reduce((sum, t) => sum + changeProfitUsd(t), 0)
+            .toFixed(2));
+          const calcCapitalP2PUSD = Number((calcCapitalP2PRegisteredUSD + allGananciasP2PUSD + allCambiosUSD).toFixed(2));
 
           return (
             <div className="space-y-8">
@@ -6002,18 +6034,21 @@ export default function CrediFluxApp() {
                         placeholder="Ej. 100.00"
                         value={ocrForm.amountUsd}
                         onChange={(e) => setOcrForm({ ...ocrForm, amountUsd: e.target.value })}
-                        className={`w-full px-3 py-2 bg-slate-800 border rounded-xl text-xs text-white focus:outline-none focus:ring-2 ${ocrDetectedSource === 'banco' && !(Number(ocrForm.amountUsd) > 0)
+                        className={`w-full px-3 py-2 bg-slate-800 border rounded-xl text-xs text-white focus:outline-none focus:ring-2 ${ocrAmountUsdMissing
                           ? 'border-rose-500/70 focus:ring-rose-500'
                           : 'border-slate-700'
                           }`}
                       />
-                      <p className="mt-1 text-[11px] text-slate-400 leading-snug">
-                        {ocrDetectedSource === 'binance'
-                          ? 'Opcional: si se deja vacío se usa la cantidad de USDT del comprobante.'
-                          : ocrDetectedSource === 'banco'
-                            ? 'Obligatorio: se usa para calcular la Tasa P2P (Monto Bs ÷ Monto USD).'
-                            : 'En transferencias bancarias se usa para calcular la Tasa P2P.'}
-                      </p>
+                      <label htmlFor="ocr-is-pago-movil" className="mt-2 flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer select-none">
+                        <input
+                          id="ocr-is-pago-movil"
+                          type="checkbox"
+                          checked={ocrForm.isPagoMovil}
+                          onChange={(e) => setOcrForm({ ...ocrForm, isPagoMovil: e.target.checked })}
+                          className="h-4 w-4 rounded border-slate-600 bg-slate-800 text-emerald-500 focus:ring-emerald-500/40"
+                        />
+                        <span>Aplica si es Pago Móvil (0.30%)</span>
+                      </label>
                     </div>
 
                     {/* Fecha y acceso al registro manual (sin extracción OCR) */}
@@ -6219,7 +6254,7 @@ export default function CrediFluxApp() {
                                   </td>
                                   <td className="py-3 px-3 text-right font-semibold text-slate-300 whitespace-nowrap">
                                     {p2pRate > 0
-                                      ? `${p2pRate.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} Bs`
+                                      ? `${p2pRate.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs`
                                       : '—'}
                                   </td>
                                   <td className="py-3 px-3 text-slate-300 whitespace-nowrap">
@@ -10460,11 +10495,6 @@ export default function CrediFluxApp() {
                 <h3 className="text-base font-semibold text-slate-200">
                   {manualRecord.mode === 'edit' ? 'Editar registro P2P' : 'Registro manual'}
                 </h3>
-                <p className="text-xs text-slate-400 mt-1">
-                  {manualRecord.mode === 'edit'
-                    ? 'Corrige la tasa real de la operación y la comisión para que la ganancia WAC cuadre. El monto USD se recalcula con la tasa BCV vigente.'
-                    : 'La fecha se asigna automáticamente y el monto USD se calcula con la tasa BCV vigente.'}
-                </p>
               </div>
               <button
                 type="button"
@@ -10518,14 +10548,19 @@ export default function CrediFluxApp() {
 
               <div>
                 <label className={settingsLabelCls}>Banco emisor *</label>
-                <input
-                  type="text"
+                <select
                   required
-                  placeholder="Ej. Banesco, Banco de Venezuela, Mercantil..."
                   value={manualRecord.bankOrigin}
                   onChange={(e) => setManualRecord(prev => ({ ...prev, bankOrigin: e.target.value }))}
                   className={`${settingsInputCls} font-medium`}
-                />
+                >
+                  <option value="">Selecciona un banco</option>
+                  <option value="Provincia">Provincia</option>
+                  <option value="Venezuela">Venezuela</option>
+                  <option value="Banesco">Banesco</option>
+                  <option value="Mercantil">Mercantil</option>
+                  <option value="Bancamiga">Bancamiga</option>
+                </select>
               </div>
 
               <div>
@@ -10540,32 +10575,32 @@ export default function CrediFluxApp() {
                 />
               </div>
 
-              <div>
-                <label className={settingsLabelCls}>Monto en Bs *</label>
-                <input
-                  type="number"
-                  required
-                  min="0.01"
-                  step="0.01"
-                  inputMode="decimal"
-                  placeholder="0.00"
-                  value={manualRecord.amountBs}
-                  onChange={(e) => setManualRecord(prev => ({ ...prev, amountBs: e.target.value }))}
-                  className={`${settingsInputCls} font-mono`}
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className={settingsLabelCls}>Tasa operación (Bs/USDT)</label>
+                  <label className={settingsLabelCls}>Monto en Bs *</label>
                   <input
                     type="number"
-                    min="0.0001"
+                    required
+                    min="0.01"
                     step="0.01"
                     inputMode="decimal"
-                    placeholder="Ej. 52.00"
-                    value={manualRecord.operationRate}
-                    onChange={(e) => setManualRecord(prev => ({ ...prev, operationRate: e.target.value }))}
+                    placeholder="0.00"
+                    value={manualRecord.amountBs}
+                    onChange={(e) => setManualRecord(prev => ({ ...prev, amountBs: e.target.value }))}
+                    className={`${settingsInputCls} font-mono`}
+                  />
+                </div>
+                <div>
+                  <label className={settingsLabelCls}>Monto USDT *</label>
+                  <input
+                    type="number"
+                    required
+                    min="0.01"
+                    step="0.01"
+                    inputMode="decimal"
+                    placeholder="0.00"
+                    value={manualRecord.amountUsdt}
+                    onChange={(e) => setManualRecord(prev => ({ ...prev, amountUsdt: e.target.value }))}
                     className={`${settingsInputCls} font-mono`}
                   />
                 </div>
@@ -10585,32 +10620,16 @@ export default function CrediFluxApp() {
               </div>
 
               <div className="rounded-xl border border-slate-700/60 bg-slate-800/40 p-3 space-y-1">
-                {manualRecord.mode === 'create' && (
-                  <p className="text-xs text-slate-400">
-                    Fecha automática: <span className="text-slate-200 font-semibold">{new Date().toISOString().split('T')[0]}</span>
-                  </p>
-                )}
                 <p className="text-xs text-slate-400">
-                  Tasa BCV: <span className="text-emerald-400 font-semibold">
-                    {manualBcvRate > 0
-                      ? `${manualBcvRate.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} Bs/USD`
-                      : 'Cargando...'}
-                  </span>
+                  Fecha: <span className="text-slate-200 font-semibold">{manualRecord.date || todayLocalIso()}</span>
                 </p>
                 <p className="text-xs text-slate-400">
-                  Monto USD estimado: <span className="text-slate-200 font-semibold">
-                    {manualUsdPreview !== null
-                      ? `$${Number(manualUsdPreview).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                  Tasa P2P: <span className="text-emerald-400 font-semibold">
+                    {manualP2pRate !== null
+                      ? `${manualP2pRate.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs/USDT`
                       : '—'}
                   </span>
                 </p>
-                {Number(manualRecord.operationRate) > 0 && manualAmountBsNumber > 0 && (
-                  <p className="text-xs text-slate-400">
-                    Cantidad estimada: <span className="text-emerald-400 font-semibold">
-                      {(manualAmountBsNumber / Number(manualRecord.operationRate)).toLocaleString('en-US', { maximumFractionDigits: 4 })} USDT
-                    </span>
-                  </p>
-                )}
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-2">

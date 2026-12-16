@@ -225,7 +225,7 @@ describe('M-009: page.jsx — invariantes de paginación y sesión', () => {
     expect(source).toContain('CAPITAL P2P')
     expect(source).toContain("const CAPITAL_P2P_CHANNEL = 'capital_p2p'")
     expect(source).toContain('calcCapitalP2PUSD')
-    expect(source).toContain('calcCapitalP2PRegisteredUSD + calcGananciaP2PCambiosUSD')
+    expect(source).toContain('calcCapitalP2PRegisteredUSD + allGananciasP2PUSD + allCambiosUSD')
     expect(source).toContain('Ganancias P2P - Cambios')
     expect(source).toContain('const calcGananciasUSD = Number((calcComprasUSD - calcVentasUSD).toFixed(2))')
     expect(source).toContain('const resolveTxBcvRate = (tx) =>')

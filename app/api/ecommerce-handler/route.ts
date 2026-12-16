@@ -448,6 +448,13 @@ export async function POST(request: Request) {
     if (!Number.isFinite(feeBsRaw) || feeBsRaw < 0) {
       return NextResponse.json({ success: false, error: 'La comisión debe ser un número mayor o igual a cero.', code: 'INVALID_FEE' }, { status: 400 });
     }
+
+    // Pago Móvil: el operador marca el comprobante como Pago Móvil y la Tasa P2P
+    // se calcula sobre el monto en Bs escaneado más el 0.30% de la comisión.
+    const isPagoMovil = String(formData.get('isPagoMovil') || '') === 'true';
+    const pagoMovilAmountBs = isPagoMovil
+      ? Number((amountBs * 1.003).toFixed(2))
+      : amountBs;
     // Tasa P2P promedio del sistema al momento del registro (snapshot).
     // Se usa como tasa de operación por defecto cuando el operador no la indica,
     // para que el WAC refleje el spread real P2P (compra/vende a tasa P2P, no BCV).
@@ -461,7 +468,7 @@ export async function POST(request: Request) {
     // comprobante cuando está disponible; si no, la tasa explícita o el
     // snapshot P2P del sistema.
     const operationRate = isBankCapture && declaredAmountUsd > 0
-      ? Number((amountBs / declaredAmountUsd).toFixed(4))
+      ? Number((pagoMovilAmountBs / declaredAmountUsd).toFixed(4))
       : (operationRateRaw > 0
         ? Number(operationRateRaw.toFixed(4))
         : (ocrAmountUsdt > 0
@@ -511,6 +518,7 @@ export async function POST(request: Request) {
         ...(counterpartyAlias ? { counterpartyAlias } : {}),
         ...(operationRate > 0 ? { operationRate, quantityUsd } : (declaredAmountUsd > 0 ? { quantityUsd } : {})),
         ...(feeBs > 0 ? { feeBs } : {}),
+        ...(isPagoMovil ? { isPagoMovil: true } : {}),
       },
       createdAt: new Date().toISOString()
     };

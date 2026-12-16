@@ -520,6 +520,31 @@ describe('M-003: POST /api/ecommerce-handler — validación antes de OCR y pers
     expect(scope.saveCount).toBe(1)
   })
 
+  it('suma 0.30% al monto Bs para la Tasa P2P cuando es Pago Móvil', async () => {
+    vi.mocked(parseReceiptWithAI).mockResolvedValueOnce(bankOcrResult as any)
+
+    const response = await POST(requestWith({
+      receiptFile: imageFile,
+      bcvRate: '40',
+      amountUsd: '100',
+      isPagoMovil: 'true',
+    }))
+
+    expect(response.status).toBe(200)
+    const body: any = await response.json()
+    expect(body.transaction).toMatchObject({
+      amountBs: 5200,
+      amountUSD: 100,
+      metadata: {
+        receiptSource: 'banco',
+        operationRate: 52.156,
+        quantityUsd: 100,
+        isPagoMovil: true,
+      },
+    })
+    expect(scope.saveCount).toBe(1)
+  })
+
   it('usa la cantidad de USDT del comprobante Binance como Monto USD', async () => {
     vi.mocked(parseReceiptWithAI).mockResolvedValueOnce(binanceOcrResult as any)
 

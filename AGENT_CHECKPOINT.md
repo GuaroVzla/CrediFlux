@@ -1,6 +1,50 @@
-# AGENT_CHECKPOINT — memoria de ejecución
+# AGENT_CHECKPOINT - memoria de ejecucion
 
-> Reglas completas: `AGENTS.md` → "Checkpoint de ejecución". Archivo conciso; sin logs.
+> Reglas completas: AGENTS.md -> "Checkpoint de ejecucion". Archivo conciso; sin logs.
+
+## Estado actual
+- **ID / tarea:** `CREDIFLUX-ECOM-MANUAL-USDT-RATE`
+- **Actualizado:** 2026-12-15T20:25:00-04:00 - **Modelo/agente:** DeepSeek V4.1 Flash (opencode)
+- **Estado general:** `completado`
+
+### Plan tarea actual
+| # | Paso | Estado | Artefacto / resultado |
+|---|------|--------|-----------------------|
+| 1 | Registro manual: campo Monto USDT junto a Monto en Bs y quitar Tasa operacion | completado | `app/page.jsx`: `createEmptyManualRecord.amountUsdt`, grid 2 columnas Bs/USDT, Comision a ancho completo, campo Tasa operacion eliminado |
+| 2 | Resumen con Fecha, Tasa P2P (Bs/USDT) y Monto USD estimado | completado | `app/page.jsx`: `manualP2pRate = amountBs / amountUsdt` y bloque de resumen reestructurado |
+| 3 | Enviar operationRate derivado (Bs/USDT) al backend | completado | `handleManualRecordSubmit`: valida USDT > 0 y envia `operationRate = amountBs/amountUsdt` (backend y quantityUsd sin cambios) |
+| 4 | Verificacion | completado | `tsc --noEmit` OK; `app/page.test.ts` + `ecommerce-handler/route.test.ts` 53/53 OK; suite completa 443/445 (2 fallos preexistentes en `app/pago/page.test.jsx`, no relacionados) |
+| 5 | Comision junto a Monto USDT | completado | `app/page.jsx`: grid de 3 columnas (Monto en Bs, Monto USDT, Comision Bs); tsc OK y 53/53 tests OK |
+| 6 | Resumen: quitar Monto USD estimado y renombrar a "Tasa P2P" | completado | `app/page.jsx`: resumen queda Fecha + Tasa P2P; eliminadas variables `manualBcvRate`/`manualUsdPreview`; tsc OK y 53/53 tests OK |
+| 7 | Quitar descripcion bajo el titulo del modal | completado | `app/page.jsx`: eliminado parrafo bajo "Registro manual"/"Editar registro P2P"; tsc OK y 53/53 tests OK |
+| 8 | Banco emisor como lista y Tasa P2P a 2 decimales | completado | `app/page.jsx`: select con Provincia, Venezuela, Banesco, Mercantil, Bancamiga; `maximumFractionDigits: 2` en la Tasa P2P; tsc OK y 53/53 tests OK |
+| 9 | Escaner OCR: quitar descripcion bajo Monto USD | completado | `app/page.jsx`: eliminado parrafo auxiliar del campo Monto USD; tsc OK y 53/53 tests OK |
+| 10 | Escaner OCR: checkbox "Tildea si es Pago Movil" bajo Monto USD | completado | `app/page.jsx`: estado `ocrForm.isPagoMovil` + checkbox (solo UI/estado, sin persistencia aun); tsc OK y 53/53 tests OK |
+| 11 | Renombrar checkbox a "Selecciona si es Pago Movil" | completado | `app/page.jsx`: solo texto del label; tsc OK y 26/26 tests `page.test.ts` OK |
+| 12 | Pago Movil: +0.30% al monto Bs escaneado para Tasa P2P | completado | `app/page.jsx`: envia `isPagoMovil`; `ecommerce-handler/route.ts`: `operationRate = (amountBs*1.003)/amountUsd` y `metadata.isPagoMovil`; test nuevo; tsc OK y 54/54 tests OK |
+| 13 | Fix Monto USD en rojo tras procesar comprobante | completado | `app/page.jsx`: al guardar con exito se limpia `ocrExtracted` y `ocrAmountUsdMissing` exige `file` pendiente para marcar rojo; tsc OK y 54/54 tests OK |
+| 14 | Tasa P2P de la tabla a 2 decimales | completado | `app/page.jsx`: `maximumFractionDigits: 2` en columna Tasa P2P; tsc OK y 26/26 tests `page.test.ts` OK |
+| 15 | Renombrar check a "Aplica si es Pago Movil (0.30%)" | completado | `app/page.jsx`: solo texto del label; tsc OK y 26/26 tests OK |
+| 16 | CAPITAL P2P constante en todos los filtros | completado | `app/page.jsx`: `calcCapitalP2PUSD` = capital registrado + ganancias P2P y cambios acumulados historicos (ya no usa el KPI del periodo); test `page.test.ts` actualizado; tsc OK y 26/26 tests OK |
+
+### Proximo paso inmediato
+- Ninguno. Pendiente commit/despliegue cuando se solicite.
+
+## Estado actual
+- **ID / tarea:** `CREDIFLUX-ECOM-MANUAL-USDT-RATE`
+- **Actualizado:** 2026-12-15T00:00:00-04:00 - **Modelo/agente:** DeepSeek V4.1 Flash (opencode)
+- **Estado general:** `en_progreso`
+
+### Plan tarea actual
+| # | Paso | Estado | Artefacto / resultado |
+|---|------|--------|-----------------------|
+| 1 | Registro manual: campo Monto USDT junto a Monto en Bs y quitar Tasa operacion | pendiente | `app/page.jsx` modal Registro manual |
+| 2 | Resumen con Fecha, Tasa P2P (Bs/USDT) y Monto USD estimado | pendiente | `app/page.jsx` vista previa |
+| 3 | Enviar operationRate derivado (Bs/USDT) al backend | pendiente | `handleManualRecordSubmit` |
+| 4 | Verificacion | pendiente | `tsc --noEmit` + tests |
+
+### Proximo paso inmediato
+- Editar `app/page.jsx`: estado `amountUsdt` y campos del modal.
 
 ## Estado actual
 - **ID / tarea:** `CREDIFLUX-QA-FIXES-P0-P1`
