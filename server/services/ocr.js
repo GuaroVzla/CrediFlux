@@ -433,7 +433,9 @@ export function extractVenezuelanAmount(rawText) {
     .filter(line => !/(comisi[oó]n|igtf|iva|tasa|d[oó]lar|usd|bs\.?\s*\/|convivencia)/i.test(line))
     .join('\n');
 
-  const numberShape = '(?:[0-9]{1,3}(?:[.,][0-9]{3})+|[0-9]+)(?:[.,][0-9]{2})?|[0-9]{1,3}(?:[.,][0-9]{3})*[.,][0-9]{2}';
+  // Acepta 1 o 2 decimales (algunos comprobantes imprimen "Bs 7,446.4") y exige
+  // que el número no continúe con otro dígito para no truncar/deformar cifras.
+  const numberShape = '(?:(?:[0-9]{1,3}(?:[.,][0-9]{3})+|[0-9]+)(?:[.,][0-9]{1,2})?|[0-9]{1,3}(?:[.,][0-9]{3})*[.,][0-9]{1,2})(?![0-9])';
 
   const amountPattern = new RegExp(
     `(?:monto|importe|total|debitado|por\\s*bs\\.?|bs\\.?\\s*por)\\s*(?:\\(\\s*bs\\.?\\s*\\))?(?:\\s*(?:de|operaci[oó]n))?\\s*[:=]?\\s*(${numberShape})`,

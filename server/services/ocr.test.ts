@@ -50,6 +50,23 @@ describe('M-004: ocrEngine.js — funciones puras y configuración', () => {
       expect(extractVenezuelanAmount('Cédula V-18.452.910\nMonto: 300,00')).toBe(300)
       expect(extractVenezuelanAmount('Comisión: Bs. 5,00\nMonto: 500,00')).toBe(500)
     })
+
+    it('conserva montos con un solo decimal (comprobante Binance 22966667446877216768)', () => {
+      const text = [
+        'Detalles de la Orden',
+        '+6.93 USDT',
+        'Completado',
+        'Comprar USDT',
+        'Cantidad en fiat Bs 7,446.4',
+        'Precio Bs 1,064.589',
+        'Cantidad a recibir 6.93 USDT',
+        'Comisión -0.06 USDT',
+        'Orden número 22966667446877216768',
+      ].join('\n')
+      expect(extractVenezuelanAmount(text)).toBe(7446.4)
+      expect(extractVenezuelanAmount('Bs 7446.4')).toBe(7446.4)
+      expect(extractVenezuelanAmount('Bs 7.446,4')).toBe(7446.4)
+    })
   })
 
   describe('extractUsdtAmount', () => {

@@ -3,6 +3,22 @@
 > Reglas completas: AGENTS.md -> "Checkpoint de ejecucion". Archivo conciso; sin logs.
 
 ## Estado actual
+- **ID / tarea:** `CREDIFLUX-ECOM-OCR-MONTO-DECIMALES`
+- **Actualizado:** 2026-12-16T21:15:00-04:00 - **Modelo/agente:** DeepSeek V4.1 Flash (opencode)
+- **Estado general:** `completado`
+
+### Plan tarea actual
+| # | Paso | Estado | Artefacto / resultado |
+|---|------|--------|-----------------------|
+| 1 | Aceptar montos con 1 decimal en el extractor regex (caso `Bs 7,446.4` truncado a 7446) | completado | `server/services/ocr.js`: `numberShape` en `extractVenezuelanAmount` ahora admite 1–2 decimales con lookahead `(?![0-9])` |
+| 2 | Pruebas del extractor con el comprobante Binance de referencia `22966667446877216768` | completado | `server/services/ocr.test.ts`: caso con `Bs 7,446.4` + formatos `Bs 7446.4` y `Bs 7.446,4`; 46/46 OK |
+| 3 | Verificación | completado | `tsc --noEmit` OK |
+| 4 | Corrección del registro histórico `375b6c38` (ref `22966667446877216768`) | completado | Supabase: `amount_bs` 7446 → 7446.4, `raw_ocr.monto` 7446.4, `metadata.operationRate` 1074.5166, `quantityUsd` 6.93 |
+
+### Próximo paso inmediato
+- Ninguno. Cambio local; pendiente commit/deploy cuando se solicite.
+
+## Estado actual (anterior)
 - **ID / tarea:** `CREDIFLUX-ECOM-KPI-COMPRAS-VENTAS-USD`
 - **Actualizado:** 2026-12-16T11:55:00-04:00 - **Modelo/agente:** DeepSeek V4.1 Flash (opencode)
 - **Estado general:** `completado`
