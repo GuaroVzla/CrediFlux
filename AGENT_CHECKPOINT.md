@@ -14,9 +14,10 @@
 | 2 | Pruebas del extractor con el comprobante Binance de referencia `22966667446877216768` | completado | `server/services/ocr.test.ts`: caso con `Bs 7,446.4` + formatos `Bs 7446.4` y `Bs 7.446,4`; 46/46 OK |
 | 3 | Verificación | completado | `tsc --noEmit` OK |
 | 4 | Corrección del registro histórico `375b6c38` (ref `22966667446877216768`) | completado | Supabase: `amount_bs` 7446 → 7446.4, `raw_ocr.monto` 7446.4, `metadata.operationRate` 1074.5166, `quantityUsd` 6.93 |
+| 5 | Commit + push + deploy | completado | Commit `6671f` en `main` pusheado a `origin/main`; Vercel producción READY `dpl_HMYa493RxohFTEVVD3JLA52pNWyU` → https://crediflux-app.vercel.app (`/api/health` HTTP 200) |
 
 ### Próximo paso inmediato
-- Ninguno. Cambio local; pendiente commit/deploy cuando se solicite.
+- Ninguno. Cambio desplegado en producción.
 
 ## Estado actual (anterior)
 - **ID / tarea:** `CREDIFLUX-ECOM-KPI-COMPRAS-VENTAS-USD`
