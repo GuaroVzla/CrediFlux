@@ -3,6 +3,20 @@
 > Reglas completas: AGENTS.md -> "Checkpoint de ejecucion". Archivo conciso; sin logs.
 
 ## Estado actual
+- **ID / tarea:** `CREDIFLUX-ECOM-KPI-GANANCIA-P2P-ALINEACION`
+- **Actualizado:** 2026-12-16T21:30:00-04:00 - **Modelo/agente:** DeepSeek V4.1 Flash (opencode)
+- **Estado general:** `completado`
+
+### Plan tarea actual
+| # | Paso | Estado | Artefacto / resultado |
+|---|------|--------|-----------------------|
+| 1 | Alinear verticalmente el monto de los 6 KPI de e-commerce (títulos de 1 vs 2 líneas) | completado | `app/page.jsx`: `min-h-[2rem]` en cabeceras de las 6 tarjetas KPI |
+| 2 | Verificación | completado | `app/page.test.ts` 27/27 OK; `tsc --noEmit` OK |
+
+### Próximo paso inmediato
+- Ninguno. Cambio local; pendiente commit/deploy cuando se solicite.
+
+## Estado actual (anterior)
 - **ID / tarea:** `CREDIFLUX-ECOM-OCR-MONTO-DECIMALES`
 - **Actualizado:** 2026-12-16T21:15:00-04:00 - **Modelo/agente:** DeepSeek V4.1 Flash (opencode)
 - **Estado general:** `completado`

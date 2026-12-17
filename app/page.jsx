@@ -5801,7 +5801,7 @@ export default function CrediFluxApp() {
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-6 gap-5">
                   {/* Compras */}
                   <div className="p-5 rounded-2xl bg-slate-800/50 border border-slate-700/60">
-                    <div className="flex items-center justify-between text-rose-400 font-semibold text-xs uppercase tracking-wide mb-2">
+                    <div className="flex items-center justify-between text-rose-400 font-semibold text-xs uppercase tracking-wide mb-2 min-h-[2rem]">
                       <span>Total Compras (Egresos)</span>
                       <ArrowDownRight className="w-4 h-4" />
                     </div>
@@ -5817,7 +5817,7 @@ export default function CrediFluxApp() {
 
                   {/* Ventas */}
                   <div className="p-5 rounded-2xl bg-slate-800/50 border border-slate-700/60">
-                    <div className="flex items-center justify-between text-emerald-400 font-semibold text-xs uppercase tracking-wide mb-2">
+                    <div className="flex items-center justify-between text-emerald-400 font-semibold text-xs uppercase tracking-wide mb-2 min-h-[2rem]">
                       <span>Total Ventas (Ingresos)</span>
                       <ArrowUpRight className="w-4 h-4" />
                     </div>
@@ -5833,7 +5833,7 @@ export default function CrediFluxApp() {
 
                   {/* Ganancias */}
                   <div className={`p-5 rounded-2xl border ${calcGananciasUSD >= 0 ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-rose-500/10 border-rose-500/30'}`}>
-                    <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide mb-2">
+                    <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide mb-2 min-h-[2rem]">
                       <span className={calcGananciasUSD >= 0 ? 'text-emerald-400' : 'text-rose-400'}>Ganancia P2P</span>
                       <TrendingUp className={`w-4 h-4 ${calcGananciasUSD >= 0 ? 'text-emerald-400' : 'text-rose-400'}`} />
                     </div>
@@ -5849,7 +5849,7 @@ export default function CrediFluxApp() {
 
                   {/* Cambios (Movimientos físicos USD) */}
                   <div className={`p-5 rounded-2xl border ${calcCambiosUSD >= 0 ? 'bg-sky-500/10 border-sky-500/30' : 'bg-rose-500/10 border-rose-500/30'}`}>
-                    <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide mb-2">
+                    <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide mb-2 min-h-[2rem]">
                       <span className={calcCambiosUSD >= 0 ? 'text-sky-400' : 'text-rose-400'}>Ganancia Cambios</span>
                       <ArrowLeftRight className={`w-4 h-4 ${calcCambiosUSD >= 0 ? 'text-sky-400' : 'text-rose-400'}`} />
                     </div>
@@ -5865,7 +5865,7 @@ export default function CrediFluxApp() {
 
                   {/* Ganancia P2P + Cambios (USD) */}
                   <div className={`p-5 rounded-2xl border ${calcGananciaP2PCambiosUSD >= 0 ? 'bg-amber-500/10 border-amber-500/30' : 'bg-rose-500/10 border-rose-500/30'}`}>
-                    <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide mb-2">
+                    <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide mb-2 min-h-[2rem]">
                       <span className={calcGananciaP2PCambiosUSD >= 0 ? 'text-amber-400' : 'text-rose-400'}>Ganancia P2P + Cambios</span>
                       <Coins className={`w-4 h-4 ${calcGananciaP2PCambiosUSD >= 0 ? 'text-amber-400' : 'text-rose-400'}`} />
                     </div>
@@ -5881,7 +5881,7 @@ export default function CrediFluxApp() {
 
                   {/* Capital P2P: capital registrado + KPI amarillo Ganancia P2P + Cambios */}
                   <div className={`p-5 rounded-2xl border ${calcCapitalP2PUSD >= 0 ? 'bg-indigo-500/10 border-indigo-500/30' : 'bg-rose-500/10 border-rose-500/30'}`}>
-                    <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide mb-2">
+                    <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide mb-2 min-h-[2rem]">
                       <span className={calcCapitalP2PUSD >= 0 ? 'text-indigo-400' : 'text-rose-400'}>CAPITAL P2P</span>
                       <Wallet className={`w-4 h-4 ${calcCapitalP2PUSD >= 0 ? 'text-indigo-400' : 'text-rose-400'}`} />
                     </div>
