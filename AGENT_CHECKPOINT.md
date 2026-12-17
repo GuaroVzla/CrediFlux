@@ -12,9 +12,10 @@
 |---|------|--------|-----------------------|
 | 1 | Alinear verticalmente el monto de los 6 KPI de e-commerce (títulos de 1 vs 2 líneas) | completado | `app/page.jsx`: `min-h-[2rem]` en cabeceras de las 6 tarjetas KPI |
 | 2 | Verificación | completado | `app/page.test.ts` 27/27 OK; `tsc --noEmit` OK |
+| 3 | Commit + push + deploy | completado | Commit `b42ba` en `main` pusheado a `origin/main`; Vercel producción READY (`crediflux-nk9q5hzjk-oswaldo-serrano`) → https://crediflux-app.vercel.app (`/api/health` HTTP 200) |
 
 ### Próximo paso inmediato
-- Ninguno. Cambio local; pendiente commit/deploy cuando se solicite.
+- Ninguno. Cambio desplegado en producción.
 
 ## Estado actual (anterior)
 - **ID / tarea:** `CREDIFLUX-ECOM-OCR-MONTO-DECIMALES`
